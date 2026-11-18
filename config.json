@@ -1,0 +1,12 @@
+{
+  "user_url": "",
+  "start_date": "2026-01-01",
+  "end_date": "2026-12-31",
+  "only_original_posts": true,
+  "output_dir": "./output",
+  "max_pages": 500,
+  "page_delay_seconds": 2.5,
+  "image_delay_seconds": 0.5,
+  "max_image_mb": 60,
+  "timeout_seconds": 25
+}

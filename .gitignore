@@ -1,0 +1,36 @@
+# Python 环境、缓存和测试输出
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Windows 打包和本机校验输出
+build/
+dist/
+reports/
+*.exe
+*.part
+desktop-smoke-test.json
+
+# 下载、归档和本机设置
+*.local-backup.json
+**/output/
+**/logs/
+**/desktop-settings.json
+config.local.json
+*.sqlite3
+*.sqlite3-*
+.env
+.env.*
+!.env.example
+
+# 系统和编辑器文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+.idea/
