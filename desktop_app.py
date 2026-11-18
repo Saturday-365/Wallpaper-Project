@@ -16,6 +16,14 @@ from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
 
 import archiver
+from local_panel import LocalPanel
+
+# 部分便携 Python 需从虚拟环境内读取 Tcl/Tk，标准安装保持默认搜索路径。
+if not getattr(sys, 'frozen', False):
+    for variable, folder in [('TCL_LIBRARY', 'tcl8.6'), ('TK_LIBRARY', 'tk8.6')]:
+        resource = Path(sys.prefix) / 'tcl' / folder
+        if resource.is_dir():
+            os.environ.setdefault(variable, str(resource))
 
 APP_ROOT = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
 CURRENT_YEAR = date.today().year
@@ -86,9 +94,9 @@ class LogWriter:
 class App:
     def __init__(self, root):
         self.root = root
-        root.title('微博照片归档器 · 本机测试版')
+        root.title('图片整理与微博归档器')
         root.geometry('1000x830')
-        root.minsize(900, 760)
+        root.minsize(1000, 820)
         self.events, self.stop = queue.Queue(), threading.Event()
         self.worker_thread = None
         self.files = []
@@ -108,7 +116,14 @@ class App:
         style.configure('.', font=('Microsoft YaHei UI', 10))
         style.configure('Title.TLabel', font=('Microsoft YaHei UI', 20, 'bold'))
         style.configure('Note.TLabel', foreground='#536174')
-        box = ttk.Frame(root, padding=20)
+        # 本地整理为默认入口，保留已有的微博归档功能。
+        tabs = ttk.Notebook(root)
+        tabs.pack(fill='both', expand=True)
+        self.local_panel = LocalPanel(tabs, APP_ROOT)
+        tabs.add(self.local_panel, text='本地图片整理')
+        legacy = ttk.Frame(tabs)
+        tabs.add(legacy, text='微博数据归档')
+        box = ttk.Frame(legacy, padding=20)
         box.pack(fill='both', expand=True)
         ttk.Label(box, text='微博照片归档器', style='Title.TLabel').pack(anchor='w')
         ttk.Label(box, text='按日期归档微博点击查看大图后的图片', style='Note.TLabel').pack(anchor='w', pady=(3, 14))
@@ -330,8 +345,12 @@ class App:
             messagebox.showinfo('打开结果', str(e))
 
     def close(self):
-        if self.worker_thread and self.worker_thread.is_alive():
-            self.stop_work()
+        local_busy = self.local_panel.worker and self.local_panel.worker.is_alive()
+        archive_busy = self.worker_thread and self.worker_thread.is_alive()
+        if archive_busy or local_busy:
+            if archive_busy:
+                self.stop_work()
+            self.local_panel.stop.set()
             self.root.after(300, self.close)
         else:
             self.root.destroy()
@@ -341,7 +360,12 @@ if __name__ == '__main__':
     root = tk.Tk()
     app = App(root)
     if '--smoke-test' in sys.argv:
+        # 同时验证 EXE 中的本地修复组件，避免仅窗口能打开而处理不可用。
+        from PIL import Image
+        from local_processor import Options, repair_image
+        assert repair_image(Image.new('RGB', (64, 64), 'white'), Options()).size == (64, 64)
         root.after(1500, root.destroy)
     root.mainloop()
     if '--smoke-test' in sys.argv:
-        (APP_ROOT / 'desktop-smoke-test.json').write_text(json.dumps({'window_created': True, 'mainloop_completed': True}), encoding='utf-8')
+        (APP_ROOT / 'desktop-smoke-test.json').write_text(json.dumps({'window_created': True, 'mainloop_completed': True,
+                                                                    'local_repair_available': True}), encoding='utf-8')

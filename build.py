@@ -13,6 +13,11 @@ def run(*args):
 
 
 if __name__ == '__main__':
+    # 兼容项目虚拟环境内的便携 Tcl/Tk 资源。
+    for variable, folder in [('TCL_LIBRARY', 'tcl8.6'), ('TK_LIBRARY', 'tk8.6')]:
+        resource = Path(sys.prefix) / 'tcl' / folder
+        if resource.is_dir():
+            os.environ.setdefault(variable, str(resource))
     # 提前检查界面运行库，避免产生缺少 Tkinter 的不可用 EXE。
     tkinter.Tcl().eval('info library')
     os.environ.setdefault('PYINSTALLER_CONFIG_DIR', str(ROOT / 'build' / 'pyinstaller-cache'))
