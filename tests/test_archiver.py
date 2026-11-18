@@ -20,21 +20,21 @@ class TestArchiver(unittest.TestCase):
     def test_quality_precedence(self):
         urls = candidates({'large': {'url': 'https://wx1.sinaimg.cn/large/example.jpg'},
                            'thumbnail': 'https://wx1.sinaimg.cn/thumbnail/example.jpg'})
-        self.assertEqual(urls[0], ('https://wx1.sinaimg.cn/large/example.jpg', '大图候选'))
-        self.assertIn(('https://wx1.sinaimg.cn/original/example.jpg', '原图候选'), urls)
+        self.assertEqual(urls[0], ('https://wx1.sinaimg.cn/large/example.jpg', '查看大图候选'))
+        self.assertIn(('https://wx1.sinaimg.cn/original/example.jpg', '其他画质候选'), urls)
         self.assertTrue(all('example.com' not in u for u, _ in urls))
 
     def test_mw2000_tries_large_before_display_image(self):
         display = 'https://wx4.sinaimg.cn/mw2000/sample.jpg'
         urls = candidates({'large': {'url': display}})
-        self.assertEqual(urls[0], ('https://wx4.sinaimg.cn/large/sample.jpg', '大图候选'))
+        self.assertEqual(urls[0], ('https://wx4.sinaimg.cn/large/sample.jpg', '查看大图候选'))
         self.assertIn((display, '高清'), urls)
         self.assertLess(urls.index(urls[0]), urls.index((display, '高清')))
 
     def test_explicit_original_has_priority_over_large(self):
         explicit = 'https://wx4.sinaimg.cn/original/sample.jpg'
         urls = candidates({'original': {'url': explicit}, 'large': {'url': 'https://wx4.sinaimg.cn/mw2000/sample.jpg'}})
-        self.assertEqual(urls[0], (explicit, '原图候选'))
+        self.assertEqual(urls[0], (explicit, '其他画质候选'))
 
     def test_file_validation(self):
         self.assertEqual(image_extension(b'\xff\xd8\xff' + b'0' * 20, 'image/jpeg'), 'jpg')

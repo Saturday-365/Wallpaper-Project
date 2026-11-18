@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>微博归档 · 本地界面预览</title>
+<style>
+body { margin: 0; background: #e9eee8; color: #52685a; font: 15px/1.8 system-ui,sans-serif; }
+main { max-width: 520px; margin: 12vh 8vw; }
+h1 { font-size: 30px; color: #284d3a; }
+small { display: block; margin-top: 24px; }
+@media(max-width:700px) { main { display:none; } }
+</style>
+<main><h1>微博归档 · 界面预览</h1><p>右下角运行实际用户脚本，使用模拟微博数据。<br>可检查扫描、展开、收起、批量下载进度和窄屏布局。</p><small>预览不会访问微博、下载文件或写入脚本的真实成功记录。</small></main>
+<script>
+// 仅用于本地视觉验证，所有请求和下载均为模拟。
+const store = new Map([['archive-settings-v1', {
+    uid: '2106192855', startDate: '2026-08-01', endDate: '2026-11-18', maxPages: 1,
+    onlyOriginal: true, stopOnOldPages: true, skipCompleted: true,
+}]]);
+window.GM_getValue = (key, fallback) => store.has(key) ? store.get(key) : fallback;
+window.GM_setValue = (key, value) => store.set(key, value);
+window.GM_registerMenuCommand = () => {};
+window.GM_download = (options) => {
+    const timer = setTimeout(options.onload, 750);
+    return { abort: () => clearTimeout(timer) };
+};
+window.GM_xmlhttpRequest = (options) => {
+    const timer = setTimeout(() => options.onload({ status: 200, finalUrl: options.url,
+        response: new Uint8Array([255,216,255,0]).buffer }), 400);
+    return { abort: () => clearTimeout(timer) };
+};
+window.fetch = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    return { status: 200, ok: true, text: async () => JSON.stringify({ ok: 1, data: { list:
+        Array.from({ length: 3 }, (_, index) => ({
+            idstr: String(5364842901013884n + BigInt(index)),
+            user: { idstr: '2106192855', screen_name: '示例账号' },
+            created_at: `Fri Nov ${13 - index} 17:21:24 +0800 2026`,
+            text_raw: '把生活里的片刻，收藏成一组照片。', pic_num: 3, pic_ids: ['a','b','c'],
+            pic_infos: Object.fromEntries(['a','b','c'].map((id) => [id, { largest: {
+                url: `https://wx1.sinaimg.cn/large/${id}.jpg`,
+            } }])),
+        })) } }) };
+};
+</script>
+<script src="weibo-image-archiver.user.js"></script>
+</html>

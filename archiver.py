@@ -26,6 +26,10 @@ CST = timezone(timedelta(hours=8))
 API = "https://m.weibo.cn/api/container/getIndex"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"
 IMAGE_FIELDS = ("original", "largest", "large", "bmiddle", "url", "thumbnail")
+LARGE_VIEW_GRADE = "查看大图候选"
+ALTERNATE_GRADE = "其他画质候选"
+LARGE_VIEW_GRADES = {LARGE_VIEW_GRADE, ALTERNATE_GRADE}
+LEGACY_GRADES = {"大图候选": LARGE_VIEW_GRADE, "原图候选": ALTERNATE_GRADE}
 DB_DDL = """
 CREATE TABLE IF NOT EXISTS posts (
   uid TEXT NOT NULL, post_id TEXT NOT NULL, published_at TEXT NOT NULL,
@@ -125,7 +129,7 @@ def change_size_segment(url: str, new_size: str) -> str | None:
 
 
 def candidates(pic: dict) -> list[tuple[str, str]]:
-    """原图地址是可用资源候选，不是上传原文件的证明。"""
+    """收集微博点击查看大图后的图片候选及备用资源。"""
     results: list[tuple[str, str]] = []
     seen: set[str] = set()
 
@@ -137,13 +141,12 @@ def candidates(pic: dict) -> list[tuple[str, str]]:
             results.append((url, grade))
 
     explicit = as_url(pic.get("original")) or as_url(pic.get("original_url"))
-    add(explicit, "原图候选")
+    add(explicit, ALTERNATE_GRADE)
     large = as_url(pic.get("large")) or as_url(pic.get("largest")) or as_url(pic.get("url"))
     if large:
-        # A real /large/ sample matched the browser's 查看大图 file byte for byte.
-        # This is a platform resource candidate, not proof of the uploaded original.
-        add(change_size_segment(large, "large"), "大图候选")
-        add(change_size_segment(large, "original"), "原图候选")
+        # 曾核验一份 /large/ 资源与浏览器「查看大图」保存的文件一致。
+        add(change_size_segment(large, "large"), LARGE_VIEW_GRADE)
+        add(change_size_segment(large, "original"), ALTERNATE_GRADE)
     for k in ("largest", "large", "bmiddle", "url", "thumbnail"):
         val = as_url(pic.get(k))
         if val:
@@ -218,16 +221,15 @@ def record_image(conn, uid, post_id, i, image_id, dt, nickname, grade, relpath, 
 def export_csv(conn, account_dir: Path):
     rows = conn.execute("""
     SELECT uid, post_id, position, image_id, published_at, nickname, grade,
-      CASE WHEN is_verified_upload_original=1 THEN '是'
-           WHEN is_verified_upload_original=0 THEN '否'
-           ELSE '未验证' END, file_path, sha256, source_url, status, error
+      file_path, sha256, source_url, status, error
     FROM images ORDER BY published_at, post_id, position
     """).fetchall()
     with (account_dir / "metadata.csv").open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["账号UID", "微博ID", "图片序号", "图片ID", "发布时间_北京时间", "账号名称",
-                         "平台图片质量分类", "是否上传原始文件", "本地路径", "SHA256", "图片资源URL", "下载状态", "错误"])
-        writer.writerows(rows)
+                         "平台图片质量分类", "本地路径", "SHA256", "图片资源URL", "下载状态", "错误"])
+        for *metadata, grade, file_path, sha, url, status, error in rows:
+            writer.writerow([*metadata, LEGACY_GRADES.get(grade, grade), file_path, sha, url, status, error])
     with (account_dir / "posts.jsonl").open("w", encoding="utf-8") as f:
         for (raw,) in conn.execute("SELECT raw_json FROM posts ORDER BY published_at,post_id"):
             f.write(raw + "\n")
@@ -411,13 +413,14 @@ def download_post_images(s, conn, account_dir, uid, mb, dt, nickname, cfg, count
         existing = bool(old and old[1] in ("ok", "duplicate") and old[0] and (account_dir / old[0]).is_file())
         if existing and old[3] and image_id and old[3] != image_id:
             raise WeiboError(f"微博 {post_id} 第 {position} 张图片 ID 与已有记录不同，已停止以免错误关联；请核对详情图片顺序")
-        upgrading = existing and cfg.get("upgrade_existing", False) and old[2] not in ("大图候选", "原图候选")
+        upgrading = (existing and cfg.get("upgrade_existing", False)
+                     and LEGACY_GRADES.get(old[2], old[2]) not in LARGE_VIEW_GRADES)
         if existing and not upgrading:
             counters["skipped_existing"] += 1
             continue
         opts = candidates(pic)
         if upgrading:
-            opts = [(url, grade) for url, grade in opts if grade in ("大图候选", "原图候选")]
+            opts = [(url, grade) for url, grade in opts if grade in LARGE_VIEW_GRADES]
         if not opts:
             if not existing:
                 record_image(conn, uid, post_id, position, image_id, dt, nickname, "", "", "", "", "error", "未发现可信的新浪图片地址")
@@ -574,7 +577,7 @@ def run(cfg, mode, max_pages_override=None, *, page_loader=None):
         "missing_posts": missing_posts,
         "stop_reason": stop_reason,
         "timeline_source": cfg.get("timeline_source", "live_api"),
-        "important": "本报告仅统计接口已返回的公开内容；平台原图候选不等于上传原始文件。",
+        "important": "归档目标为微博点击查看大图后的图片。报告仅覆盖本次读取到的公开内容，图片质量请参照分类和资源链接。",
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if mode == "run":
