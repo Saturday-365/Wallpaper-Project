@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         微博图片归档助手
 // @namespace    wallpaper-project.weibo-archiver
-// @version      0.7.0
-// @description  日期扫描、批量下载、按发布日期打包 ZIP，保留成功记录和进度反馈。
+// @version      0.9.1
+// @description  按月高速打包、任务计时与预计完成时间、后台运行检测及保存历史。
 // @match        https://weibo.com/*
 // @match        https://www.weibo.com/*
 // @match        https://m.weibo.cn/*
@@ -22,18 +22,20 @@
     const HOST_ID = 'weibo-image-archiver-host';
     const SETTINGS_KEY = 'archive-settings-v1';
     const DOWNLOAD_PREFIX = 'archive-download-v1:';
+    const HISTORY_PREFIX = 'archive-history-v1:';
+    const ZIP_BYTE_LIMIT = 1024 * 1024 * 1024; // 单包图片预算 1 GiB，超出时自动分包。
     if (document.getElementById(HOST_ID)) return;
 
     const year = new Date().getFullYear();
     const defaults = {
         uid: '', startDate: `${year}-01-01`, endDate: `${year}-12-31`,
-        onlyOriginal: true, maxPages: 20, stopOnOldPages: true, skipCompleted: true,
+        onlyOriginal: true, maxPages: 20, stopOnOldPages: true, skipCompleted: true, filenamePrefix: '',
     };
     const stored = GM_getValue(SETTINGS_KEY, {});
     const settings = { ...defaults };
     // 仅接受已知字段，避免旧设置或损坏数据影响界面。
     if (stored && typeof stored === 'object') {
-        for (const key of ['uid', 'startDate', 'endDate']) {
+        for (const key of ['uid', 'startDate', 'endDate', 'filenamePrefix']) {
             if (typeof stored[key] === 'string') settings[key] = stored[key];
         }
         if (typeof stored.onlyOriginal === 'boolean') settings.onlyOriginal = stored.onlyOriginal;
@@ -132,6 +134,15 @@
             .task-area { margin: 12px 0; }
             .task-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 7px; }
             #task-label { font-size: 11px; font-weight: 700; color: var(--accent); }
+            #transfer-speed { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+            .timing { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin: 9px 0; }
+            .timing div { padding: 7px; background: #eff4ed; border-radius: 8px; }
+            #runtime-health { font-size: 11px; color: #3d5b4c; background: #edf3ec; padding: 8px 10px; border-radius: 8px; }
+            #runtime-health.warning { color: #99551c; background: #fff1df; }
+            .timing span { display: block; color: var(--muted); font-size: 10px; }
+            .timing strong { display: block; font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+            #runtime-health { color: #487057; font-size: 10px; margin: 6px 0 9px; }
+            #runtime-health.warning { color: #986327; }
             #stop { color: #a94231; border-color: #e5c7bf; }
             .progress { height: 4px; border-radius: 5px; overflow: hidden; background: #dce8dd; margin-bottom: 9px; }
             #progress-fill { height: 100%; width: 0; background: #3e8364; border-radius: inherit; transition: width .3s ease; }
@@ -147,6 +158,7 @@
             .media-row select { font-size: 11px; margin-bottom: 8px; }
             .media-row button { font-size: 11px; padding: 5px 8px; }
             #report { max-height: 380px; overflow: auto; margin-top: 10px; background: #fff; border: 1px solid var(--line); }
+            #history-list { max-height: 300px; overflow: auto; margin-top: 8px; }
             #report-details { margin-bottom: 12px; }
             .footer { display: flex; justify-content: space-between; color: #7d8c83; font-size: 10px; margin-top: 12px; }
             a { color: var(--accent); text-underline-offset: 3px; }
@@ -172,23 +184,30 @@
                 <details id="advanced"><summary>高级设置与工具</summary>
                     <label class="check"><input id="old-stop" type="checkbox">连续 3 页早于起始日期时停止</label>
                     <label>最多扫描页数（1—200）<input id="pages" type="number" min="1" max="200" step="1" required></label>
+                    <label>文件命名前缀（留空使用微博名）<input id="filename-prefix" type="text" maxlength="40" placeholder="例如：赵今麦angel"></label>
                     <div class="actions"><button id="detect" type="button">重新识别</button><button id="save" type="submit">保存设置</button><button id="probe" type="button">首页探测</button></div>
                     <p class="hint">页间等待 2.5—3 秒；请仅在一个标签页执行。</p>
                 </details>
                 <div class="actions"><button id="scan" class="primary" type="button">开始扫描</button></div>
             </form></details>
-            <div class="task-area"><div class="task-head"><span id="task-label">准备就绪</span><button id="stop" class="quiet" type="button" disabled hidden>停止任务</button></div>
+            <div class="task-area"><div class="task-head"><span id="task-label">准备就绪</span><span id="transfer-speed" hidden></span><button id="stop" class="quiet" type="button" disabled hidden>停止任务</button></div>
                 <div id="progress-track" class="progress" hidden role="progressbar" aria-label="任务进度"><div id="progress-fill"></div></div>
+                <div id="task-timing" class="timing" hidden>
+                    <div><span>已用时间</span><strong id="task-elapsed">00:00:00</strong></div>
+                    <div><span id="remaining-label">预计剩余</span><strong id="task-remaining">计算中</strong></div>
+                    <div><span id="finish-label">预计完成（北京时间）</span><strong id="task-finish">计算中</strong></div>
+                </div>
+                <p id="runtime-health" role="status" aria-live="polite" hidden></p>
                 <div class="status" role="status" aria-live="polite"></div>
             </div>
             <section id="media-panel" class="card" hidden>
                 <h3>准备收藏</h3>
                 <div class="stats"><div class="stat"><strong id="stat-posts">0</strong><span>含图微博</span></div><div class="stat"><strong id="stat-images">0</strong><span>可下载图片</span></div><div class="stat"><strong id="stat-pending">0</strong><span>本轮待下载</span></div></div>
-                <label class="check"><input id="skip-completed" type="checkbox">跳过已成功下载</label>
+                <label class="check"><input id="skip-completed" type="checkbox">跳过历史已保存（含 ZIP）</label>
                 <p id="batch-summary" class="hint"></p>
                 <button id="download-all" class="primary wide" type="button">批量下载</button>
-                <button id="download-dates" class="wide" style="margin-top:8px" type="button">按日期打包 ZIP</button>
-                <p class="hint">按微博发布日期分包，包含已单张下载的图片。大包自动拆分。</p>
+                <button id="download-dates" class="wide" style="margin-top:8px" type="button">按月份打包 ZIP</button>
+                <p class="hint">每月一个 ZIP，过大时自动分包；年月文件夹内直接放图片。</p>
                 <details id="single-details"><summary>单帖核对与重新下载</summary>
                 <label>选择已扫描的含图微博<select id="post-select"></select></label>
                 <p id="media-summary" class="hint"></p>
@@ -198,7 +217,8 @@
                 </details>
             </section>
             <details id="report-details" hidden><summary>查看全部命中与逐页记录</summary><div id="report" class="status" hidden></div></details>
-            <div class="footer"><span>本地保存 · 刷新后需重新扫描</span><span>v0.7.0</span></div>
+            <details id="history-details"><summary>保存历史</summary><button id="history-refresh" class="wide" type="button">查看当前账号历史</button><p class="hint">记录保存在本机脚本中，包含图片及 ZIP；不会检查磁盘文件是否仍存在。</p><div id="history-list" class="status"></div></details>
+            <div class="footer"><span>本地保存 · 刷新后需重新扫描</span><span>v0.9.1</span></div>
         </section>`;
     document.body.append(host);
 
@@ -210,6 +230,9 @@
     let activeMode = '';
     let mediaPosts = [];
     let selectedMedia = null;
+    const historyCache = new Map();
+    let transfer = null, transferSequence = 0;
+    let taskWatch = null;
     uidInput.value = settings.uid;
     startInput.value = settings.startDate;
     endInput.value = settings.endDate;
@@ -217,6 +240,153 @@
     $('#pages').value = String(settings.maxPages);
     $('#old-stop').checked = settings.stopOnOldPages;
     $('#skip-completed').checked = settings.skipCompleted;
+    $('#filename-prefix').value = settings.filenamePrefix;
+
+    function duration(milliseconds) {
+        const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+        return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+            .map((part) => String(part).padStart(2, '0')).join(':');
+    }
+
+    function beijingTime(timestamp) {
+        return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(timestamp));
+    }
+
+    function taskActivity() {
+        if (taskWatch && !taskWatch.finishedAt) taskWatch.lastProgressAt = Date.now();
+    }
+
+    function taskPhase(phase) {
+        if (!taskWatch || taskWatch.finishedAt) return;
+        taskWatch.phase = phase;
+        taskActivity();
+        updateTaskWatch();
+    }
+
+    function taskWork(completed, total, basis = 'images') {
+        if (!taskWatch || taskWatch.finishedAt) return;
+        if (completed > taskWatch.completed) taskActivity();
+        taskWatch.completed = completed;
+        taskWatch.total = total;
+        taskWatch.basis = basis;
+        updateTaskWatch();
+    }
+
+    function updateTaskWatch() {
+        if (!taskWatch) return;
+        const watch = taskWatch, now = watch.finishedAt || Date.now();
+        if (!watch.finishedAt) {
+            const gap = Math.max(0, now - watch.lastTickAt);
+            if (gap >= 6000) {
+                watch.gapAt = now;
+                watch.longestGap = Math.max(watch.longestGap, gap);
+            }
+            watch.lastTickAt = now;
+        }
+        const elapsed = Math.max(watch.lastElapsed, now - watch.startedAt);
+        watch.lastElapsed = elapsed;
+        $('#task-elapsed').textContent = duration(elapsed);
+        const hidden = document.visibilityState === 'hidden';
+        const delayed = !watch.finishedAt && watch.gapAt != null && now - watch.gapAt < 15000;
+        const stale = !watch.finishedAt && now - watch.lastProgressAt >= (watch.phase === 'saving' ? 90000 : 45000);
+        let health = '前台运行 · 未发现明显计时延迟';
+        if (watch.finishedAt) health = `任务已结束${watch.longestGap ? ` · 本轮检测到计时中断 ${duration(watch.longestGap)}` : ''}`;
+        else if (watch.frozen) health = '页面收到冻结通知，任务可能暂停；切回此标签页后检查。';
+        else if (delayed) health = `${hidden ? '后台' : '恢复运行'} · 检测到计时中断 ${duration(watch.longestGap)}，可能受到节流、休眠或主线程阻塞。`;
+        else if (stale) health = `连续 ${duration(now - watch.lastProgressAt)} 无新进展，可能正在等待网络/保存或后台节流；请切回检查。`;
+        else if (hidden) health = '页面在后台 · 暂未发现异常，浏览器仍可能限制运行。';
+        $('#runtime-health').hidden = false;
+        if ($('#runtime-health').textContent !== health) $('#runtime-health').textContent = health;
+        $('#runtime-health').classList.toggle('warning', Boolean(watch.frozen || delayed || stale));
+        $('#remaining-label').textContent = watch.basis === 'pages' ? '剩余（按页数上限）' : '预计剩余';
+        $('#finish-label').textContent = watch.finishedAt ? '结束时间（北京时间）' : '预计完成（北京时间）';
+        if (watch.finishedAt) {
+            $('#task-remaining').textContent = '任务已结束';
+            $('#task-finish').textContent = beijingTime(watch.finishedAt);
+        } else if (watch.frozen || delayed || stale) {
+            $('#task-remaining').textContent = '运行待确认';
+            $('#task-finish').textContent = '暂不估计';
+        } else if (watch.phase === 'saving') {
+            $('#task-remaining').textContent = '正在本地保存';
+            $('#task-finish').textContent = '等待保存完成';
+        } else if (watch.completed > 0 && watch.total > watch.completed && elapsed >= 2000) {
+            const remaining = Math.max(1000, Math.ceil(elapsed / watch.completed * (watch.total - watch.completed) / 1000) * 1000);
+            $('#task-remaining').textContent = `约 ${duration(remaining)}`;
+            $('#task-finish').textContent = `约 ${beijingTime(now + remaining)}`;
+        } else {
+            $('#task-remaining').textContent = watch.completed && watch.completed >= watch.total ? '正在收尾' : '采样中';
+            $('#task-finish').textContent = watch.basis === 'pages' ? '扫描可能提前结束' : '数据不足，暂不估计';
+        }
+    }
+
+    function startTaskWatch(mode) {
+        const now = Date.now();
+        taskWatch = { mode, startedAt: now, lastTickAt: now, lastProgressAt: now, lastElapsed: 0,
+            phase: mode === 'scan' || mode === 'probe' ? 'scanning' : 'reading', basis: 'images',
+            completed: 0, total: 0, gapAt: null, longestGap: 0, frozen: false, finishedAt: null };
+        taskWatch.timer = window.setInterval(updateTaskWatch, 1500);
+        $('#task-timing').hidden = false;
+        updateTaskWatch();
+    }
+
+    function finishTaskWatch() {
+        if (!taskWatch || taskWatch.finishedAt) return;
+        updateTaskWatch();
+        taskWatch.finishedAt = Date.now();
+        taskWatch.frozen = false;
+        window.clearInterval(taskWatch.timer);
+        updateTaskWatch();
+    }
+
+    document.addEventListener('visibilitychange', updateTaskWatch);
+    document.addEventListener('freeze', () => {
+        if (taskWatch && !taskWatch.finishedAt) { taskWatch.frozen = true; updateTaskWatch(); }
+    });
+    document.addEventListener('resume', () => {
+        if (taskWatch && !taskWatch.finishedAt) { taskWatch.frozen = false; updateTaskWatch(); }
+    });
+
+    function formatBytes(bytes) {
+        return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    function updateTransfer() {
+        if (!transfer) return;
+        const now = Date.now(), elapsed = Math.max(1, now - transfer.sampleAt);
+        if (elapsed >= 400) {
+            transfer.speed = (transfer.total - transfer.sampleBytes) * 1000 / elapsed;
+            transfer.sampleAt = now;
+            transfer.sampleBytes = transfer.total;
+        }
+        $('#transfer-speed').textContent = `${formatBytes(transfer.speed)}/s · ${formatBytes(transfer.total)}`;
+    }
+
+    function receiveBytes(id, loaded) {
+        if (!transfer || !Number.isFinite(loaded) || loaded < 0) return;
+        const previous = transfer.requests.get(id) || 0;
+        if (loaded > previous) taskActivity();
+        transfer.total += Math.max(0, loaded - previous);
+        if (loaded > previous) taskActivity();
+        transfer.requests.set(id, Math.max(previous, loaded));
+        updateTransfer();
+    }
+
+    function startTransfer() {
+        const now = Date.now();
+        transfer = { total: 0, speed: 0, sampleAt: now, sampleBytes: 0, startedAt: now, requests: new Map() };
+        transfer.timer = window.setInterval(updateTransfer, 500);
+        $('#transfer-speed').hidden = false;
+        updateTransfer();
+    }
+
+    function finishTransfer() {
+        if (!transfer) return;
+        window.clearInterval(transfer.timer);
+        const average = transfer.total * 1000 / Math.max(1, Date.now() - transfer.startedAt);
+        $('#transfer-speed').textContent = `平均 ${formatBytes(average)}/s · ${formatBytes(transfer.total)}`;
+        transfer = null;
+    }
 
     function status(message, error = false) {
         $('.status').textContent = message;
@@ -228,6 +398,8 @@
     }
 
     function progress(completed, total) {
+        if (taskWatch?.mode === 'download' && total) taskWork(completed, total);
+        if (activeMode === 'download') taskWork(completed, total);
         const track = $('#progress-track');
         track.hidden = false;
         track.classList.toggle('busy', !total);
@@ -327,6 +499,13 @@
     function setBusy(mode) {
         const previous = activeMode;
         activeMode = mode;
+        if (mode && !previous) startTaskWatch(mode);
+        if (!mode && previous) finishTaskWatch();
+        if (mode && !previous) startTaskWatch(mode);
+        if (!mode && previous) finishTaskWatch();
+        if (mode === 'download' && previous !== 'download') startTransfer();
+        if (!mode && previous === 'download') finishTransfer();
+        if (mode === 'scan' || mode === 'probe') $('#transfer-speed').hidden = true;
         $('.panel').setAttribute('aria-busy', String(Boolean(mode)));
         $('#stop').hidden = !['scan', 'download'].includes(mode);
         $('#launcher-state').textContent = mode ? `· ${mode === 'scan' ? '扫描中' : mode === 'download' ? '下载中' : '探测中'}` : '';
@@ -335,7 +514,7 @@
         $('#step-download').classList.toggle('active', mode === 'download' || (!mode && Boolean(mediaPosts.length)));
         if (mode === 'scan' || mode === 'probe') progress(0, 0);
         if (!mode && previous !== 'download') $('#progress-track').hidden = true;
-        for (const selector of ['#uid', '#start', '#end', '#original', '#old-stop', '#pages', '#detect', '#save', '#probe', '#scan']) {
+        for (const selector of ['#uid', '#start', '#end', '#original', '#old-stop', '#pages', '#filename-prefix', '#detect', '#save', '#probe', '#scan']) {
             $(selector).disabled = Boolean(mode);
         }
         $('#stop').disabled = !['scan', 'download'].includes(mode);
@@ -421,8 +600,77 @@
 
     function completedRecord(item, image) {
         const record = GM_getValue(recordKey(item, image), null);
-        return record && typeof record === 'object' && record.url === image.url &&
-            typeof record.name === 'string' && Number.isSafeInteger(record.size) && record.size > 0 ? record : null;
+        const valid = (value) => value && typeof value === 'object' && value.url === image.url &&
+            typeof value.name === 'string' && Number.isSafeInteger(value.size) && value.size > 0;
+        if (valid(record)) return record;
+        const saved = accountHistory(item.uid).posts[`post-${item.post.idstr || item.post.id}`]?.images?.[historyImageKey(image)];
+        return valid(saved) ? saved : null;
+    }
+
+    function historyImageKey(image) {
+        return `image-${encodeURIComponent(image.id)}-${image.position}`;
+    }
+
+    function accountHistory(uid) {
+        if (!historyCache.has(uid)) {
+            const stored = GM_getValue(HISTORY_PREFIX + uid, null);
+            historyCache.set(uid, stored && typeof stored === 'object' && stored.posts &&
+                typeof stored.posts === 'object' && !Array.isArray(stored.posts) ? stored : { version: 1, posts: {} });
+        }
+        return historyCache.get(uid);
+    }
+
+    function rememberRecords(records) {
+        if (!records.length) return;
+        const uid = records[0].item.uid;
+        const current = accountHistory(uid);
+        const next = { version: 1, posts: { ...current.posts } };
+        for (const { item, image, record } of records) {
+            const id = String(item.post.idstr || item.post.id), key = `post-${id}`;
+            const previous = next.posts[key] || {};
+            next.posts[key] = { ...previous, postId: id, uid, nickname: safeFilePart(item.nickname, uid), date: item.day,
+                expected: Math.max(previous.expected || 0, item.counts.expected), updatedAt: record.savedAt,
+                images: { ...previous.images, [historyImageKey(image)]: record } };
+        }
+        // 写入成功后再替换缓存，避免存储失败时误显示已持久化。
+        GM_setValue(HISTORY_PREFIX + uid, next);
+        historyCache.set(uid, next);
+    }
+
+    function savedSummary(item) {
+        const images = item.images || extractMedia(item.post);
+        const count = images.filter((image) => completedRecord(item, image)).length;
+        return !item.counts.expected ? '无图片' : count >= item.counts.expected ? `已保存 ${count}/${item.counts.expected}` :
+            count ? `部分保存 ${count}/${item.counts.expected}` : '未保存';
+    }
+
+    function renderHistory() {
+        const uid = parseUid(uidInput.value);
+        if (!uid) { $('#history-list').textContent = '请先填写有效账号 UID。'; return; }
+        const posts = Object.values(accountHistory(uid).posts).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        const nodes = [document.createTextNode(`UID ${uid} · ${posts.length} 条保存历史\n`)];
+        for (const post of posts) {
+            const images = Object.values(post.images || {}), count = images.length;
+            const archives = [...new Set(images.map((image) => image.archive).filter(Boolean))];
+            nodes.push(document.createTextNode(`\n${post.date} · ${post.nickname || uid}\n${count >= post.expected ? '已保存' : '部分保存'} ${count}/${post.expected} 张 · ${post.updatedAt || ''}\n`));
+            if (/^\d+$/.test(post.postId)) nodes.push(makeLink(`https://m.weibo.cn/detail/${post.postId}`, `微博 ${post.postId}`));
+            if (archives.length) nodes.push(document.createTextNode(`\nZIP：${archives.join('、')}`));
+            nodes.push(document.createTextNode('\n'));
+        }
+        if (!posts.length) nodes.push(document.createTextNode('暂无新版历史。旧版单张成功记录会在重新扫描时识别；旧版 ZIP 未记录的历史无法自动补回。'));
+        $('#history-list').replaceChildren(...nodes);
+    }
+
+    function refreshPostOptions() {
+        const selected = $('#post-select').value || '0';
+        $('#post-select').replaceChildren();
+        for (const [index, item] of mediaPosts.entries()) {
+            const option = document.createElement('option');
+            option.value = String(index);
+            option.textContent = `${item.day} · ${item.post.idstr || item.post.id} · ${savedSummary(item)}`;
+            $('#post-select').append(option);
+        }
+        $('#post-select').value = selected;
     }
 
     function allDownloads() {
@@ -433,8 +681,9 @@
         const queue = allDownloads();
         const completed = queue.filter(({ item, image }) => completedRecord(item, image)).length;
         const declared = mediaPosts.reduce((sum, item) => sum + item.counts.expected, 0);
+        const savedPosts = mediaPosts.filter((item) => item.images.filter((image) => completedRecord(item, image)).length >= item.counts.expected).length;
         const skip = $('#skip-completed').checked;
-        $('#batch-summary').textContent = `成功记录 ${completed} 张 · 缺少可信候选 ${Math.max(0, declared - queue.length)} 张`;
+        $('#batch-summary').textContent = `历史已保存 ${savedPosts} 条微博 / ${completed} 张图片 · 缺少候选 ${Math.max(0, declared - queue.length)} 张`;
         $('#stat-posts').textContent = String(mediaPosts.length);
         $('#stat-images').textContent = String(queue.length);
         $('#stat-pending').textContent = String(skip ? queue.length - completed : queue.length);
@@ -497,19 +746,18 @@
         mediaPosts = state.matches.filter((item) => item.counts.expected).map((item) => ({
             ...item, uid: state.uid, nickname: state.nickname, images: extractMedia(item.post),
         }));
-        $('#post-select').replaceChildren();
-        for (const [index, item] of mediaPosts.entries()) {
-            const option = document.createElement('option');
-            option.value = String(index);
-            option.textContent = `${item.day} · ${item.post.idstr || item.post.id} · ${item.counts.expected} 张`;
-            $('#post-select').append(option);
-        }
+        refreshPostOptions();
         $('#post-select').value = '0';
+        // 将旧版已有单张成功记录补入按微博组织的历史，旧记录仍然保留。
+        const legacy = allDownloads().filter(({ item, image }) => !accountHistory(item.uid).posts[`post-${item.post.idstr || item.post.id}`]?.images?.[historyImageKey(image)])
+            .map(({ item, image }) => ({ item, image, record: completedRecord(item, image) })).filter((entry) => entry.record);
+        try { rememberRecords(legacy); } catch { /* 原始单张记录仍可用于识别，后续下载写入失败会明确提示。 */ }
         $('#media-panel').hidden = !mediaPosts.length;
         updateBatchSummary();
         $('#download-all').disabled = !allDownloads().length;
         $('#download-dates').disabled = !allDownloads().length;
         showMedia();
+        renderHistory();
     }
 
     function imageType(buffer) {
@@ -528,6 +776,7 @@
     }
 
     function fetchImage(url, signal) {
+        const transferId = ++transferSequence;
         return new Promise((resolve, reject) => {
             let handle;
             let settled = false;
@@ -549,6 +798,8 @@
                     headers: { Referer: 'https://weibo.com/', Accept: 'image/*,*/*;q=0.8' },
                     responseType: 'arraybuffer', timeout: 60000,
                     onprogress: (event) => {
+                        if (settled) return;
+                        receiveBytes(transferId, event.loaded);
                         if (event.loaded > 60 * 1024 * 1024 || event.total > 60 * 1024 * 1024) {
                             finish(new Error('图片读取失败：资源超过 60 MB 限制。'));
                             try { handle?.abort(); } catch { /* 保留尺寸限制错误。 */ }
@@ -575,7 +826,8 @@
                             finish(new Error(`图片校验失败：响应不是支持的图片，Content-Type=${contentType.slice(0, 100)}。可能返回了 HTML/验证页面，未保存文件。`));
                             return;
                         }
-                        finish(null, { blob: new Blob([buffer], { type: type.mime }), type, size: buffer.byteLength });
+                        receiveBytes(transferId, buffer.byteLength);
+                        finish(null, { blob: new Blob([buffer], { type: type.mime }), buffer, type, size: buffer.byteLength });
                     },
                     onerror: (response) => finish(new Error(`图片读取失败：网络错误（HTTP ${response?.status || 0}）。请检查 CDN 站点授权和网络。`)),
                     ontimeout: () => finish(new Error('图片读取超过 60 秒，已停止。')),
@@ -585,8 +837,25 @@
         });
     }
 
+    function safeFilePart(value, fallback = '微博归档') {
+        let text = String(value || '').trim();
+        if (/%[0-9a-f]{2}/i.test(text)) {
+            try { text = decodeURIComponent(text); } catch { /* 不完整编码保留原文本。 */ }
+        }
+        if (/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/i.test(text)) {
+            text = new DOMParser().parseFromString(text, 'text/html').body.textContent || '';
+        }
+        text = text.normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '_')
+            .replace(/\s+/g, ' ').replace(/[. ]+$/g, '').trim();
+        return Array.from(text).slice(0, 40).join('') || String(fallback);
+    }
+
+    function namingPrefix(item) {
+        return safeFilePart($('#filename-prefix').value.trim() || item.nickname, item.uid);
+    }
+
     function imageFileName(item, image, extension) {
-        const nickname = String(item.nickname || item.uid).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 40);
+        const nickname = namingPrefix(item);
         return `${nickname}_${item.day}_${item.post.idstr || item.post.id}_${String(image.position).padStart(2, '0')}.${extension}`;
     }
 
@@ -599,10 +868,12 @@
         image.fileType = file.type.extension;
         // 保存校验后的原始字节，不重编码；扩展名按文件头确定。
         image.fileName = imageFileName(item, image, file.type.extension);
-        return saveBlob(file.blob, image.fileName, signal);
+        await saveBlob(file.blob, image.fileName, signal);
+        taskPhase('reading');
     }
 
     function saveBlob(blob, name, signal) {
+        taskPhase('saving');
         return new Promise((resolve, reject) => {
             let handle;
             let settled = false;
@@ -619,7 +890,9 @@
             if (signal.aborted) { cancel(); return; }
             signal.addEventListener('abort', cancel, { once: true });
             try {
-                handle = GM_download({ url: blob, name, saveAs: false, timeout: 60000,
+                // 带名称的 File 与 name 双重指定，避免部分下载模式沿用 Blob UUID 随机文件名。
+                const namedFile = new File([blob], name, { type: blob.type, lastModified: Date.now() });
+                handle = GM_download({ url: namedFile, name, saveAs: false, conflictAction: 'uniquify', timeout: 60000,
                     onload: () => finish(),
                     onerror: (error) => {
                         let details = '';
@@ -640,26 +913,32 @@
         return crc >>> 0;
     });
 
-    async function zipEntry(name, blob, signal) {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
+    async function zipEntry(name, blob, signal, buffer = null, day = '') {
+        const bytes = new Uint8Array(buffer || await blob.arrayBuffer());
         let crc = 0xffffffff;
         for (let offset = 0; offset < bytes.length; offset += 1048576) {
             if (signal.aborted) throw new DOMException('打包取消', 'AbortError');
             const end = Math.min(offset + 1048576, bytes.length);
             for (let index = offset; index < end; index += 1) crc = crcTable[(crc ^ bytes[index]) & 255] ^ (crc >>> 8);
             // 大图计算校验码时让出主线程，使停止和界面动画仍可响应。
-            await new Promise((resolve) => window.setTimeout(resolve, 0));
+            if (end < bytes.length) await new Promise((resolve) => window.setTimeout(resolve, 0));
         }
         if (signal.aborted) throw new DOMException('打包取消', 'AbortError');
-        return { name: new TextEncoder().encode(name), blob, crc: (crc ^ 0xffffffff) >>> 0 };
+        return { name: new TextEncoder().encode(name), blob, crc: (crc ^ 0xffffffff) >>> 0, day };
     }
 
     function storedZip(entries, day) {
         const parts = [], directory = [];
         let offset = 0;
-        const [year, month, date] = day.split('-').map(Number);
-        const dosDate = (Math.min(2107, Math.max(1980, year)) - 1980) << 9 | month << 5 | date;
         for (const entry of entries) {
+            const [year, month, date] = (entry.day || day).split('-').map(Number);
+            const dosDate = (Math.min(2107, Math.max(1980, year)) - 1980) << 9 | month << 5 | date;
+            // Unicode Path extra 同时写入本地头和中央目录，兼容忽略 UTF-8 标记的解压器。
+            let nameCrc = 0xffffffff;
+            for (const byte of entry.name) nameCrc = crcTable[(nameCrc ^ byte) & 255] ^ (nameCrc >>> 8);
+            const extra = new Uint8Array(9 + entry.name.length), e = new DataView(extra.buffer);
+            e.setUint16(0, 0x7075, true); e.setUint16(2, 5 + entry.name.length, true);
+            extra[4] = 1; e.setUint32(5, (nameCrc ^ 0xffffffff) >>> 0, true); extra.set(entry.name, 9);
             const header = new Uint8Array(30), view = new DataView(header.buffer);
             view.setUint32(0, 0x04034b50, true);
             view.setUint16(4, 20, true);
@@ -669,15 +948,17 @@
             view.setUint32(18, entry.blob.size, true);
             view.setUint32(22, entry.blob.size, true);
             view.setUint16(26, entry.name.length, true);
+            view.setUint16(28, extra.length, true);
             const central = new Uint8Array(46), c = new DataView(central.buffer);
             c.setUint32(0, 0x02014b50, true);
             c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
             c.setUint16(14, dosDate, true); c.setUint32(16, entry.crc, true);
             c.setUint32(20, entry.blob.size, true); c.setUint32(24, entry.blob.size, true);
             c.setUint16(28, entry.name.length, true); c.setUint32(42, offset, true);
-            parts.push(header, entry.name, entry.blob);
-            directory.push(central, entry.name);
-            offset += header.length + entry.name.length + entry.blob.size;
+            c.setUint16(30, extra.length, true);
+            parts.push(header, entry.name, extra, entry.blob);
+            directory.push(central, entry.name, extra);
+            offset += header.length + entry.name.length + extra.length + entry.blob.size;
         }
         const centralSize = directory.reduce((sum, part) => sum + part.length, 0);
         const end = new Uint8Array(22), view = new DataView(end.buffer);
@@ -687,14 +968,44 @@
         return new Blob([...parts, ...directory, end], { type: 'application/zip' });
     }
 
-    async function downloadDatePackages() {
+    async function fetchImageBatch(items, signal) {
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+        let firstError;
+        try {
+            const results = await Promise.allSettled(items.map(async ({ item, image }) => {
+                try {
+                    const url = trustedImageUrl(image.url);
+                    if (!url) throw new Error('存在不可信图片地址，已停止打包。');
+                    const file = await fetchImage(url, controller.signal);
+                    return { item, image, file, url };
+                } catch (error) {
+                    if (!firstError) firstError = error;
+                    controller.abort();
+                    throw error;
+                }
+            }));
+            if (signal.aborted) throw new DOMException('打包取消', 'AbortError');
+            if (firstError) throw firstError;
+            return results.map((result) => result.value);
+        } finally {
+            signal.removeEventListener('abort', cancel);
+        }
+    }
+
+    async function downloadMonthPackages() {
         if (activeRequest) return;
-        const queue = allDownloads();
-        if (!queue.length) { status('没有可打包的图片，请先扫描。'); return; }
+        const all = allDownloads();
+        const queue = $('#skip-completed').checked ? all.filter(({ item, image }) => !completedRecord(item, image)) : all;
+        const skipped = all.length - queue.length;
+        if (!queue.length) { status(`没有待打包图片，已按历史跳过 ${skipped} 张。取消跳过可生成完整月份包。`); return; }
         const groups = new Map();
         for (const entry of queue) {
-            if (!groups.has(entry.item.day)) groups.set(entry.item.day, []);
-            groups.get(entry.item.day).push(entry);
+            const month = entry.item.day.slice(0, 7);
+            if (!groups.has(month)) groups.set(month, []);
+            groups.get(month).push(entry);
         }
         const controller = new AbortController();
         activeRequest = controller;
@@ -702,57 +1013,73 @@
         progress(0, queue.length);
         let read = 0, savedImages = 0, savedPackages = 0;
         const savedNames = [];
-        let currentDay = '';
+        let currentMonth = '';
         try {
-            for (const [day, items] of [...groups].sort(([a], [b]) => b.localeCompare(a))) {
-                currentDay = day;
-                let entries = [], manifest = [], bytes = 0, part = 1;
-                const savePart = async () => {
+            for (const [month, items] of [...groups].sort(([a], [b]) => b.localeCompare(a))) {
+                currentMonth = month;
+                const dates = items.map(({ item }) => item.day).sort();
+                const startDate = dates[0], endDate = dates[dates.length - 1];
+                let entries = [], manifest = [], records = [];
+                let bytes = 0, part = 1;
+                const saveMonth = async (split = false) => {
                     if (!entries.length) return;
                     if (controller.signal.aborted) throw new DOMException('打包取消', 'AbortError');
-                    const metadata = { uid: items[0].item.uid, date: day, part,
-                        scope: '仅含本次扫描中取得可信候选的图片；不代表当天全部微博或图片。',
-                        expectedInScannedPosts: mediaPosts.filter((item) => item.day === day).reduce((sum, item) => sum + item.counts.expected, 0),
-                        availableInScannedPosts: items.length, images: manifest };
+                    const metadata = { uid: items[0].item.uid, nickname: items[0].item.nickname,
+                        month, startDate, endDate, part, skippedSavedImages: skipped,
+                        mode: $('#skip-completed').checked ? '仅未保存图片' : '本次扫描全部候选',
+                        scope: '仅含本次扫描中取得可信候选的图片；不代表当月全部微博或图片。',
+                        expectedInScannedPosts: mediaPosts.filter((item) => item.day.startsWith(month)).reduce((sum, item) => sum + item.counts.expected, 0),
+                        availableInScannedPosts: all.filter(({ item }) => item.day.startsWith(month)).length, images: manifest };
                     const json = new Blob([JSON.stringify(metadata, null, 2)], { type: 'application/json' });
-                    const metadataEntry = await zipEntry('归档清单.json', json, controller.signal);
-                    const blob = storedZip([...entries, metadataEntry], day);
-                    const safeName = String(items[0].item.nickname || items[0].item.uid).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 40);
-                    const name = `${safeName}_${items[0].item.uid}_${day}_${String(part).padStart(2, '0')}.zip`;
-                    status(`正在保存 ${day} 第 ${part} 包 · ${entries.length} 张图片…`);
+                    const metadataEntry = await zipEntry(`${month}/归档清单.json`, json, controller.signal);
+                    const blob = storedZip([...entries, metadataEntry], startDate);
+                    const safeName = namingPrefix(items[0].item);
+                    const name = `${safeName}_${items[0].item.uid}_${month}${skipped ? '_新增' : ''}${split || part > 1 ? `_第${String(part).padStart(2, '0')}包` : ''}.zip`;
+                    status(`正在保存 ${month} 月份包 · ${entries.length} 张图片…`);
                     await saveBlob(blob, name, controller.signal);
+                    taskPhase('packing');
                     savedImages += entries.length;
                     savedPackages += 1;
                     savedNames.push(name);
-                    entries = []; manifest = []; bytes = 0; part += 1;
+                    // 每个实际保存成功的包独立记录历史，超限分包也可以继续下载剩余图片。
+                    const savedAt = new Date().toISOString();
+                    try {
+                        rememberRecords(records.map((entry) => ({ ...entry, record: { ...entry.record, savedAt, archive: name, method: 'zip' } })));
+                    } catch { throw new Error('ZIP 已保存，但保存历史写入失败，已停止；下次可能重复打包本包。'); }
+                    entries = []; manifest = []; records = []; bytes = 0; part += 1;
                 };
-                for (const { item, image } of items) {
-                    if (read) await waitBetweenPages(controller.signal);
-                    status(`按日期打包 · ${day}\n读取图片 ${read + 1}/${queue.length} · 已保存 ${savedPackages} 包`);
-                    const url = trustedImageUrl(image.url);
-                    if (!url) throw new Error('存在不可信图片地址，已停止打包。');
-                    const file = await fetchImage(url, controller.signal);
-                    // 每包约 96 MB，避免长时间将整个归档保留在内存；单张仍限 60 MB。
-                    if (entries.length && (bytes + file.size > 96 * 1024 * 1024 || entries.length >= 1000)) await savePart();
-                    const name = `${item.post.idstr || item.post.id}/${imageFileName(item, image, file.type.extension)}`;
-                    entries.push(await zipEntry(name, file.blob, controller.signal));
-                    manifest.push({ postId: String(item.post.idstr || item.post.id), imageId: image.id,
-                        position: image.position, path: name, sourceUrl: url, size: file.size, type: file.type.extension });
-                    bytes += file.size;
-                    read += 1;
-                    progress(read, queue.length);
+                for (let offset = 0; offset < items.length; offset += 3) {
+                    taskPhase('reading');
+                    status(`按月打包 · ${month} · 最多 3 路读取\n已加入 ${read}/${queue.length} 张 · 已保存 ${savedPackages} 包 · 历史跳过 ${skipped} 张`);
+                    const batch = await fetchImageBatch(items.slice(offset, offset + 3), controller.signal);
+                    taskPhase('packing');
+                    for (const { item, image, file, url } of batch) {
+                        // 正常月份不拆包；仅在图片预算或 ZIP 条目上限到达时保存当前包。
+                        if (entries.length && (bytes + file.size > ZIP_BYTE_LIMIT || entries.length >= 65534)) await saveMonth(true);
+                        const name = `${month}/${imageFileName(item, image, file.type.extension)}`;
+                        entries.push(await zipEntry(name, file.blob, controller.signal, file.buffer, item.day));
+                        file.buffer = null;
+                        manifest.push({ postId: String(item.post.idstr || item.post.id), date: item.day, imageId: image.id,
+                            position: image.position, path: name, sourceUrl: url, size: file.size, type: file.type.extension });
+                        records.push({ item, image, record: { url, name, size: file.size, type: file.type.extension } });
+                        bytes += file.size;
+                        read += 1;
+                        progress(read, queue.length);
+                    }
                 }
-                await savePart();
+                await saveMonth();
             }
-            status(`下载结束：已保存 ${savedPackages} 个日期 ZIP，共 ${savedImages} 张图片。\nZIP 独立打包，未改变单张成功记录。`);
+            status(`下载结束：已保存 ${savedPackages} 个月份 ZIP，共 ${savedImages} 张图片；历史跳过 ${skipped} 张。\n已写入保存历史，下次扫描可识别。`);
         } catch (error) {
-            status(`日期打包已停止：已保存 ${savedPackages} 包 / ${savedImages} 张；当前日期 ${currentDay || '未开始'}。\n` +
-                (controller.signal.aborted ? '任务已取消，当前未保存分包不保留。' : error.message) +
+            status(`按月打包已停止：已保存 ${savedPackages} 包 / ${savedImages} 张；当前月份 ${currentMonth || '未开始'}。\n` +
+                (controller.signal.aborted ? '任务已取消，当前未保存月份包不保留。' : error.message) +
                 (savedNames.length ? `\n已保存：${savedNames.join('、')}` : ''), true);
         } finally {
             activeRequest = null;
             setBusy('');
             showMedia();
+            refreshPostOptions();
+            renderHistory();
         }
     }
 
@@ -796,10 +1123,16 @@
                 try {
                     GM_setValue(recordKey(item, image), { url: image.url, name: image.fileName,
                         size: image.byteSize, type: image.fileType, savedAt: new Date().toISOString() });
+                    rememberRecords([{ item, image, record: { url: image.url, name: image.fileName,
+                        size: image.byteSize, type: image.fileType, method: 'image', savedAt: new Date().toISOString() } }]);
                 } catch {
                     throw new Error('文件已报告保存成功，但成功记录写入失败，已停止；下次可能重复下载该文件。');
                 }
-                if (completed < pending.length) await waitBetweenPages(controller.signal);
+                if (completed < pending.length) {
+                    taskPhase('waiting');
+                    await waitBetweenPages(controller.signal);
+                    taskPhase('reading');
+                }
             }
             status(`下载结束：${completed}/${pending.length} 张；跳过成功记录 ${skipped} 张。请在浏览器下载记录中确认文件。`);
         } catch (error) {
@@ -810,6 +1143,8 @@
             activeRequest = null;
             setBusy('');
             showMedia();
+            refreshPostOptions();
+            renderHistory();
         }
     }
 
@@ -979,6 +1314,7 @@
                 const summary = (doc.body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160);
                 const id = String(item.post.idstr || item.post.id);
                 return `${index + 1}. ${item.day} · 图片 ${item.counts.available}/${item.counts.expected} · 来自第 ${item.page} 页` +
+                    `\n保存历史：${savedSummary({ ...item, uid: state.uid })}` +
                     `\n微博 ID：${id}\n${summary || '（无正文）'}\n` +
                     (/^\d+$/.test(id) ? `https://m.weibo.cn/detail/${id}` : '详情链接不可用');
             })] : []),
@@ -1008,6 +1344,7 @@
         const state = { uid, start, end, maxPages, onlyOriginal: $('#original').checked,
             stopOnOldPages: $('#old-stop').checked,
             pages: 0, seen: new Set(), matches: [], invalidDates: 0, nickname: '', pageLog: [] };
+        taskWork(0, maxPages, 'pages');
         const signatures = new Set();
         let oldStreak = 0;
         let reason = '达到页数上限，可能尚未覆盖所选日期；可调大上限重新扫描。';
@@ -1018,6 +1355,7 @@
                 const posts = ownPostsFrom(await requestPage(uid, page, controller), uid);
                 if (controller.signal.aborted) throw new DOMException('扫描取消', 'AbortError');
                 state.pages += 1;
+                taskWork(state.pages, maxPages, 'pages');
                 const days = posts.map((post) => postDay(post.created_at));
                 const knownDays = days.filter(Boolean).sort();
                 const entry = { page, total: posts.length, fresh: 0, duplicates: 0, matched: 0,
@@ -1091,7 +1429,12 @@
     $('#post-select').addEventListener('change', showMedia);
     $('#skip-completed').addEventListener('change', updateBatchSummary);
     $('#download-all').addEventListener('click', () => downloadQueue(allDownloads()));
-    $('#download-dates').addEventListener('click', downloadDatePackages);
+    $('#download-dates').addEventListener('click', downloadMonthPackages);
+    $('#history-refresh').addEventListener('click', () => {
+        const uid = parseUid(uidInput.value);
+        if (uid) historyCache.delete(uid);
+        renderHistory();
+    });
     $('#download-post').addEventListener('click', () => {
         if (selectedMedia) return downloadImages(selectedMedia, selectedMedia.images.filter((image) => image.url));
     });
@@ -1122,6 +1465,7 @@
                 onlyOriginal: $('#original').checked, maxPages,
                 stopOnOldPages: $('#old-stop').checked,
                 skipCompleted: $('#skip-completed').checked,
+                filenamePrefix: $('#filename-prefix').value,
             });
             uidInput.value = uid;
             status(`设置已保存\n目标 UID：${uid}\n日期：${startInput.value} 至 ${endInput.value}\n可点击“探测首页数据”验证读取。`);

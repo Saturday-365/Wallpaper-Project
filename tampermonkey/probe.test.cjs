@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, 'weibo-image-archiver.user.js'), 'utf8');
 
 function boot(body, { mobile = false, status = 200, raw, fetchImpl, fastWait = true, downloadImpl, imageImpl,
-    storage = new Map(), storageWriteImpl } = {}) {
+    storage = new Map(), storageWriteImpl, clock, zipByteLimit } = {}) {
     const elements = new Map();
     function node() {
         return {
@@ -31,13 +31,23 @@ function boot(body, { mobile = false, status = 200, raw, fetchImpl, fastWait = t
     const calls = [];
     const downloads = [];
     const imageRequests = [];
+    const waits = [];
     let navigation;
-    vm.runInNewContext(source, {
-        document: { getElementById: () => null,
-            createElement: () => Object.assign(node(), { attachShadow: () => ({ querySelector: element,
-                querySelectorAll: () => [] }) }),
-            createTextNode: (text) => ({ textContent: text }), body: { append() {} } },
-        location, URL, URLSearchParams, AbortController, DOMException, Blob, TextEncoder,
+    let speedTick;
+    let watchTick;
+    const documentEvents = new Map();
+    const mockDocument = { visibilityState: 'visible', getElementById: () => null,
+        createElement: () => Object.assign(node(), { attachShadow: () => ({ querySelector: element,
+            querySelectorAll: () => [] }) }),
+        createTextNode: (text) => ({ textContent: text }), body: { append() {} },
+        addEventListener: (name, fn) => documentEvents.set(name, fn) };
+    // 用小字节预算验证拆包边界，避免为测试分配超过 1 GiB 的真实图片。
+    const testSource = Number.isSafeInteger(zipByteLimit) && zipByteLimit > 0
+        ? source.replace('const ZIP_BYTE_LIMIT = 1024 * 1024 * 1024;', `const ZIP_BYTE_LIMIT = ${zipByteLimit};`) : source;
+    vm.runInNewContext(testSource, {
+        document: mockDocument,
+        location, URL, URLSearchParams, AbortController, DOMException, Blob, File, TextEncoder,
+        Date: clock ? class extends Date { static now() { return clock.now; } } : Date,
         GM_getValue: (key, fallback) => storage.has(key) ? structuredClone(storage.get(key)) : fallback,
         GM_setValue: (key, value) => {
             if (storageWriteImpl) storageWriteImpl(key, value);
@@ -57,8 +67,13 @@ function boot(body, { mobile = false, status = 200, raw, fetchImpl, fastWait = t
                 response: new Uint8Array(bytes).buffer, responseHeaders: 'Content-Type: image/jpeg' }));
             return { abort() {} };
         },
-        window: { setTimeout: (fn, ms) => setTimeout(fn, fastWait && ms >= 2500 && ms <= 3000 ? 0 : ms),
-            clearTimeout, setInterval: (fn) => { navigation = fn; } },
+        window: { setTimeout: (fn, ms) => { waits.push(ms); return setTimeout(fn, fastWait && ms >= 2500 && ms <= 3000 ? 0 : ms); },
+            clearTimeout, setInterval: (fn, ms) => {
+                if (ms === 1000) navigation = fn;
+                else if (ms === 500) speedTick = fn;
+                else if (ms === 1500) watchTick = fn;
+                return ms;
+            }, clearInterval: (ms) => { if (ms === 500) speedTick = undefined; if (ms === 1500) watchTick = undefined; } },
         DOMParser: class { parseFromString(text) { return { body: { textContent: text } }; } },
         fetch: async (url, options) => {
             calls.push({ url, options });
@@ -72,7 +87,12 @@ function boot(body, { mobile = false, status = 200, raw, fetchImpl, fastWait = t
         scan: () => element('#scan').events.click(), stop: () => element('#stop').events.click(),
         downloadPost: () => element('#download-post').events.click(),
         downloadAll: () => element('#download-all').events.click(),
-        downloadDates: () => element('#download-dates').events.click(), storage };
+        downloadDates: () => element('#download-dates').events.click(), storage,
+        tickSpeed: () => speedTick?.(), waits,
+        tickWatch: () => watchTick?.(),
+        visibility: (value) => { mockDocument.visibilityState = value; documentEvents.get('visibilitychange')?.(); },
+        documentEvent: (name) => documentEvents.get(name)?.(),
+        viewHistory: () => element('#history-refresh').events.click() };
 }
 
 const post = {
@@ -445,7 +465,7 @@ test('跨帖批量按顺序执行，重新扫描及刷新后跳过成功记录',
     assert.equal(first.downloads.length, 4);
     assert.match(first.downloads[0].name, /_111_01/);
     assert.match(first.downloads[2].name, /_222_01/);
-    assert.equal(storage.size, 4);
+    assert.equal(storage.size, 5);
     await first.downloadAll();
     assert.equal(first.downloads.length, 4);
     assert.match(first.element('.status').textContent, /跳过 4 张/);
@@ -468,7 +488,7 @@ test('批量停止后保留成功记录，刷新重扫只下载剩余部分', as
     first.stop();
     await pending;
     assert.equal(first.downloads.length, 1);
-    assert.equal(storage.size, 1);
+    assert.equal(storage.size, 2);
     assert.equal(first.element('#progress-track').attributes['aria-valuenow'], '1');
     assert.equal(first.element('#progress-track').attributes['aria-valuemax'], '4');
     assert.equal(first.element('#progress-fill').style.width, '25%');
@@ -479,7 +499,7 @@ test('批量停止后保留成功记录，刷新重扫只下载剩余部分', as
     await resumed.downloadAll();
     assert.equal(resumed.downloads.length, 3);
     assert.match(resumed.element('.status').textContent, /跳过成功记录 1 张/);
-    assert.equal(storage.size, 4);
+    assert.equal(storage.size, 5);
     assert.equal(resumed.element('#progress-fill').style.width, '100%');
     assert.equal(resumed.element('#stat-pending').textContent, '0');
 });
@@ -555,24 +575,26 @@ function zipFiles(buffer) {
     return files;
 }
 
-test('同日微博合并、不同日期分包，清单与图片可由系统 tar 解包', async () => {
-    const app = scanApp([[dated('111', '2026-11-13'), dated('222', '2026-11-13'), dated('333', '2026-11-12')]]);
-    app.element('#start').value = '2026-11-12';
+test('同月不同日微博合并、不同月份分包，中文清单可由系统 tar 解包', async () => {
+    const app = scanApp([[dated('111', '2026-11-13'), dated('222', '2026-11-12'), dated('333', '2026-10-30')]]);
+    app.element('#start').value = '2026-10-01';
     app.element('#pages').value = '1';
     await app.scan();
     await app.downloadDates();
     assert.equal(app.downloads.length, 2);
-    assert.match(app.downloads[0].name, /_12345_2026-11-13_01\.zip$/);
-    assert.match(app.downloads[1].name, /_12345_2026-11-12_01\.zip$/);
+    assert.equal(app.downloads[0].name, '测试账号_12345_2026-11.zip');
+    assert.equal(app.downloads[1].name, '测试账号_12345_2026-10.zip');
+    assert.equal(app.downloads[0].url.name, app.downloads[0].name);
     assert.equal(app.downloads[0].url.type, 'application/zip');
     const buffer = Buffer.from(await app.downloads[0].url.arrayBuffer());
     const files = zipFiles(buffer);
     assert.equal(files.size, 5);
-    const manifest = JSON.parse(files.get('归档清单.json').toString('utf8'));
+    assert.ok([...files.keys()].every((name) => name.startsWith('2026-11/') && name.split('/').length === 2));
+    const manifest = JSON.parse(files.get('2026-11/归档清单.json').toString('utf8'));
     assert.equal(manifest.images.length, 4);
     assert.equal(manifest.expectedInScannedPosts, 6);
     assert.equal(manifest.availableInScannedPosts, 4);
-    assert.equal(manifest.date, '2026-11-13');
+    assert.equal(manifest.month, '2026-11');
     assert.deepEqual([...files.get(manifest.images[0].path)], [255,216,255,0]);
     const output = path.join(__dirname, '..', 'output', 'playwright');
     fs.mkdirSync(output, { recursive: true });
@@ -582,42 +604,43 @@ test('同日微博合并、不同日期分包，清单与图片可由系统 tar 
     const unpacked = spawnSync('tar', ['-xOf', archive, manifest.images[0].path]);
     assert.equal(unpacked.status, 0, unpacked.stderr?.toString());
     assert.deepEqual([...unpacked.stdout], [255,216,255,0]);
-    assert.equal(app.storage.size, 0);
+    assert.equal(Object.keys(app.storage.get('archive-history-v1:12345').posts).length, 3);
 });
 
-test('ZIP 包含已单张下载的图片，也不会让普通批量误跳过其他图片', async () => {
+test('ZIP 跳过单张历史，成功打包的图片可在普通批量中跳过', async () => {
     const app = scanApp([[dated('111', '2026-11-13')]]);
     app.element('#pages').value = '1';
     await app.scan();
     const row = app.element('#media-list').children.find((child) => child.className === 'media-row');
     await row.children.find((child) => child.className === 'download-image').events.click();
-    assert.equal(app.storage.size, 1);
+    assert.equal(app.storage.size, 2);
     await app.downloadDates();
     assert.equal(app.downloads.length, 2);
     const files = zipFiles(Buffer.from(await app.downloads[1].url.arrayBuffer()));
-    assert.equal(JSON.parse(files.get('归档清单.json').toString()).images.length, 2);
-    assert.equal(app.storage.size, 1);
+    assert.equal(JSON.parse(files.get('2026-11/归档清单.json').toString()).images.length, 1);
+    assert.equal(app.storage.size, 2);
     await app.downloadAll();
-    assert.equal(app.downloads.length, 3);
+    assert.equal(app.downloads.length, 2);
 });
 
-test('日期包读取失败时不保存不完整包，已完成日期包保留', async () => {
+test('月份包读取失败时不保存不完整包，已完成月份包和历史保留', async () => {
     let request = 0;
-    const app = scanApp([[dated('111', '2026-11-13'), dated('222', '2026-11-12')]], {
+    const app = scanApp([[dated('111', '2026-11-13'), dated('222', '2026-10-12')]], {
         imageImpl: (options) => {
             request += 1;
             queueMicrotask(() => options.onload(request > 2 ? { status: 403 } :
                 { status: 200, response: new Uint8Array([255,216,255,0]).buffer }));
         },
     });
-    app.element('#start').value = '2026-11-12';
+    app.element('#start').value = '2026-10-01';
     app.element('#pages').value = '1';
     await app.scan();
     await app.downloadDates();
     assert.equal(app.downloads.length, 1);
     assert.match(app.element('.status').textContent, /已保存 1 包 \/ 2 张/);
     assert.match(app.element('.status').textContent, /HTTP 403/);
-    assert.equal(app.storage.size, 0);
+    assert.equal(app.storage.size, 1);
+    assert.equal(Object.keys(app.storage.get('archive-history-v1:12345').posts).length, 1);
 });
 
 test('打包可以取消，读取中的迟到响应不会保存 ZIP', async () => {
@@ -629,21 +652,347 @@ test('打包可以取消，读取中的迟到响应不会保存 ZIP', async () =
     await pending;
     app.imageRequests[0].onload({ status: 200, response: new Uint8Array([255,216,255,0]).buffer });
     assert.equal(app.downloads.length, 0);
-    assert.match(app.element('.status').textContent, /当前未保存分包不保留/);
+    assert.match(app.element('.status').textContent, /当前未保存月份包不保留/);
     assert.equal(app.element('#download-dates').disabled, false);
 });
 
-test('单日期超过每包条数上限时自动拆分并分别生成清单', async () => {
+test('单月份一千多张小图仍只生成一个包，图片直接放年月文件夹', async () => {
     const ids = Array.from({ length: 1001 }, (_, index) => String(index));
     const app = scanApp([[dated('111', '2026-11-13', { pic_ids: ids, pics: [], pic_num: ids.length,
         pic_infos: Object.fromEntries(ids.map((id) => [id, { large: { url: `https://wx1.sinaimg.cn/large/${id}.jpg` } }])) })]]);
     app.element('#pages').value = '1';
     await app.scan();
     await app.downloadDates();
-    assert.equal(app.downloads.length, 2);
-    assert.match(app.downloads[1].name, /_02\.zip$/);
+    assert.equal(app.downloads.length, 1);
+    assert.equal(app.downloads[0].name, '测试账号_12345_2026-11.zip');
     const first = zipFiles(Buffer.from(await app.downloads[0].url.arrayBuffer()));
-    const second = zipFiles(Buffer.from(await app.downloads[1].url.arrayBuffer()));
-    assert.equal(JSON.parse(first.get('归档清单.json').toString()).images.length, 1000);
-    assert.equal(JSON.parse(second.get('归档清单.json').toString()).images.length, 1);
+    assert.equal(JSON.parse(first.get('2026-11/归档清单.json').toString()).images.length, 1001);
+    assert.ok([...first.keys()].every((name) => name.split('/').length === 2 && name.startsWith('2026-11/')));
+});
+
+test('月份打包最多三路并发，保留图片顺序且不再逐张等待 2.5 秒', async () => {
+    let active = 0, maximum = 0;
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const app = scanApp([[dated('111', '2026-11-13', { pic_num: 7, pic_ids: ids, pics: [],
+        pic_infos: Object.fromEntries(ids.map((id) => [id, { large: { url: `https://wx1.sinaimg.cn/large/${id}.jpg` } }])) })]], {
+        imageImpl: (options) => {
+            active += 1;
+            maximum = Math.max(maximum, active);
+            const timer = setImmediate(() => {
+                active -= 1;
+                options.onload({ status: 200, response: new Uint8Array([255,216,255,0]).buffer });
+            });
+            return { abort: () => { clearImmediate(timer); active -= 1; } };
+        },
+    });
+    app.element('#pages').value = '1';
+    await app.scan();
+    await app.downloadDates();
+    assert.equal(maximum, 3);
+    assert.equal(app.imageRequests.length, 7);
+    assert.ok(!app.waits.some((ms) => ms >= 2500 && ms <= 3000));
+    const files = zipFiles(Buffer.from(await app.downloads[0].url.arrayBuffer()));
+    const manifest = JSON.parse(files.get('2026-11/归档清单.json').toString());
+    assert.deepEqual(manifest.images.map((image) => image.imageId), ids);
+});
+
+test('实时速度按收到的增量字节采样，不重复累计同一进度事件', async () => {
+    const clock = { now: 100000 };
+    const pendingRequests = [];
+    const app = scanApp([[dated('111', '2026-11-13')]], {
+        clock, imageImpl: (options) => { pendingRequests.push(options); return { abort() {} }; },
+    });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadDates();
+    assert.equal(pendingRequests.length, 2);
+    for (const options of pendingRequests) options.onprogress({ loaded: 512, total: 1024 });
+    clock.now += 1000;
+    app.tickSpeed();
+    assert.match(app.element('#transfer-speed').textContent, /1.0 KB\/s · 1.0 KB/);
+    for (const options of pendingRequests) options.onprogress({ loaded: 512, total: 1024 });
+    clock.now += 1000;
+    app.tickSpeed();
+    assert.match(app.element('#transfer-speed').textContent, /0.0 KB\/s · 1.0 KB/);
+    const data = new Uint8Array(1024);
+    data.set([255,216,255]);
+    for (const options of pendingRequests) options.onload({ status: 200, response: data.buffer });
+    await pending;
+    assert.match(app.element('#transfer-speed').textContent, /平均 .* · 2.0 KB/);
+});
+
+test('图片与 ZIP 使用同名 File，解码中文前缀且去掉非法路径字符', async () => {
+    const app = scanApp([[dated('111', '2026-11-13')]]);
+    app.element('#pages').value = '1';
+    app.element('#filename-prefix').value = '%E8%B5%B5%E4%BB%8A%E9%BA%A6angel/收藏';
+    await app.scan();
+    await app.downloadAll();
+    assert.equal(app.downloads[0].name, '赵今麦angel_收藏_2026-11-13_111_01.jpg');
+    assert.ok(app.downloads[0].url instanceof File);
+    assert.equal(app.downloads[0].url.name, app.downloads[0].name);
+    app.element('#skip-completed').checked = false;
+    await app.downloadDates();
+    const archive = app.downloads[2];
+    assert.match(archive.name, /^赵今麦angel_收藏_12345_2026-11\.zip$/);
+    assert.equal(archive.url.name, archive.name);
+    const buffer = Buffer.from(await archive.url.arrayBuffer());
+    const extraStart = 30 + buffer.readUInt16LE(26);
+    assert.equal(buffer.readUInt16LE(extraStart), 0x7075);
+    const extraName = buffer.subarray(extraStart + 9, extraStart + 9 + buffer.readUInt16LE(26)).toString('utf8');
+    assert.match(extraName, /赵今麦angel_收藏_2026-11-13_111_01.jpg$/);
+});
+
+test('月份 ZIP 成功后保存微博历史，刷新重扫识别完整保存并跳过', async () => {
+    const storage = new Map();
+    const pages = [[dated('111', '2026-11-13', { pic_num: 2, pic_ids: ['a', 'b'] })]];
+    const first = scanApp(pages, { storage });
+    first.element('#pages').value = '1';
+    await first.scan();
+    await first.downloadDates();
+    const saved = storage.get('archive-history-v1:12345').posts['post-111'];
+    assert.equal(Object.keys(saved.images).length, 2);
+    assert.ok(Object.values(saved.images).every((image) => image.method === 'zip' && image.archive.endsWith('.zip')));
+    const second = scanApp(pages, { storage });
+    second.element('#pages').value = '1';
+    await second.scan();
+    assert.match(second.element('#report').textContent, /保存历史：已保存 2\/2/);
+    assert.match(second.element('#post-select').textContent, /已保存 2\/2/);
+    second.viewHistory();
+    assert.match(second.element('#history-list').textContent, /已保存 2\/2/);
+    assert.match(second.element('#history-list').textContent, /ZIP：/);
+    await second.downloadDates();
+    assert.equal(second.downloads.length, 0);
+    assert.match(second.element('.status').textContent, /已按历史跳过 2 张/);
+    second.element('#uid').value = '999';
+    second.viewHistory();
+    assert.match(second.element('#history-list').textContent, /UID 999 · 0 条/);
+});
+
+test('旧版单张成功记录可迁移为部分微博历史', async () => {
+    const storage = new Map([['archive-download-v1:12345:111:a:1', {
+        url: 'https://wx1.sinaimg.cn/large/a.jpg', name: '旧版已保存.jpg', size: 4, type: 'jpg',
+        savedAt: '2026-11-18T12:00:00Z',
+    }]]);
+    const app = scanApp([[dated('111', '2026-11-13')]], { storage });
+    app.element('#pages').value = '1';
+    await app.scan();
+    assert.match(app.element('#report').textContent, /保存历史：部分保存 1\/3/);
+    app.viewHistory();
+    assert.match(app.element('#history-list').textContent, /部分保存 1\/3/);
+    assert.equal(Object.keys(storage.get('archive-history-v1:12345').posts['post-111'].images).length, 1);
+});
+
+test('ZIP 本地保存失败或取消不会写入保存历史', async () => {
+    for (const cancel of [false, true]) {
+        const app = scanApp([[dated('111', '2026-11-13')]], {
+            downloadImpl: (options) => {
+                if (!cancel) queueMicrotask(() => options.onerror({ error: 'not_succeeded' }));
+                return { abort() {} };
+            },
+        });
+        app.element('#pages').value = '1';
+        await app.scan();
+        const pending = app.downloadDates();
+        if (cancel) {
+            await new Promise((resolve) => setImmediate(resolve));
+            app.stop();
+        }
+        await pending;
+        assert.equal(app.storage.size, 0);
+        assert.equal(app.element('#stat-pending').textContent, '2');
+    }
+});
+
+test('并发批次一项失败会中止其余请求，未完成月份不保存历史', async () => {
+    let aborted = 0;
+    const requests = [];
+    const ids = ['a', 'b', 'c', 'd'];
+    const app = scanApp([[dated('111', '2026-11-13', { pic_num: 4, pics: [], pic_ids: ids,
+        pic_infos: Object.fromEntries(ids.map((id) => [id, { large: { url: `https://wx1.sinaimg.cn/large/${id}.jpg` } }])) })]], {
+        imageImpl: (options) => { requests.push(options); return { abort: () => { aborted += 1; } }; },
+    });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadDates();
+    assert.equal(requests.length, 3);
+    requests[0].onerror({ status: 0 });
+    await pending;
+    assert.equal(aborted, 2);
+    assert.equal(requests.length, 3);
+    assert.equal(app.downloads.length, 0);
+    assert.equal(app.storage.size, 0);
+    assert.match(app.element('.status').textContent, /网络错误/);
+    assert.equal(app.element('#download-dates').disabled, false);
+});
+
+test('下载显示已用、剩余及北京时间完成预测，结束后计时固定', async () => {
+    const clock = { now: 100000 };
+    const app = scanApp([[dated('111', '2026-11-13')]], {
+        clock, imageImpl: () => ({ abort() {} }),
+    });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadAll();
+    assert.equal(app.element('#task-remaining').textContent, '采样中');
+    for (let second = 0; second < 3; second += 1) { clock.now += 1000; app.tickWatch(); }
+    app.imageRequests[0].onload({ status: 200, response: new Uint8Array([255,216,255,0]).buffer });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(app.element('#task-elapsed').textContent, '00:00:03');
+    assert.equal(app.element('#task-remaining').textContent, '约 00:00:03');
+    assert.match(app.element('#task-finish').textContent, /08:01:46/);
+    assert.equal(app.imageRequests.length, 2);
+    for (let second = 0; second < 3; second += 1) { clock.now += 1000; app.tickWatch(); }
+    app.imageRequests[1].onload({ status: 200, response: new Uint8Array([255,216,255,0]).buffer });
+    await pending;
+    assert.equal(app.element('#task-elapsed').textContent, '00:00:06');
+    assert.equal(app.element('#task-remaining').textContent, '任务已结束');
+    assert.match(app.element('#task-finish').textContent, /08:01:46/);
+    clock.now += 100000;
+    app.tickWatch();
+    app.visibility('hidden');
+    assert.equal(app.element('#task-elapsed').textContent, '00:00:06');
+    assert.match(app.element('#runtime-health').textContent, /任务已结束/);
+});
+
+test('页面在后台不直接判异常，明显心跳延迟后暂缓完成预测', async () => {
+    const clock = { now: 100000 };
+    const app = scanApp([[dated('111', '2026-11-13')]], { clock, imageImpl: () => ({ abort() {} }) });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadAll();
+    app.visibility('hidden');
+    assert.match(app.element('#runtime-health').textContent, /页面在后台 · 暂未发现异常/);
+    clock.now += 1500;
+    app.tickWatch();
+    assert.equal(app.element('#task-remaining').textContent, '采样中');
+    clock.now += 7000;
+    app.tickWatch();
+    assert.match(app.element('#runtime-health').textContent, /检测到计时中断 00:00:07/);
+    assert.equal(app.element('#task-finish').textContent, '暂不估计');
+    app.visibility('visible');
+    assert.match(app.element('#runtime-health').textContent, /恢复运行/);
+    app.stop();
+    await pending;
+    assert.match(app.element('#runtime-health').textContent, /本轮检测到计时中断/);
+});
+
+test('无心跳延迟但长时间无进展时提示等待，收到新字节后恢复', async () => {
+    const clock = { now: 100000 };
+    const app = scanApp([[dated('111', '2026-11-13')]], { clock, imageImpl: () => ({ abort() {} }) });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadAll();
+    for (let tick = 0; tick < 30; tick += 1) { clock.now += 1500; app.tickWatch(); }
+    assert.match(app.element('#runtime-health').textContent, /无新进展/);
+    assert.equal(app.element('#task-finish').textContent, '暂不估计');
+    app.imageRequests[0].onprogress({ loaded: 100, total: 1000 });
+    app.tickWatch();
+    assert.match(app.element('#runtime-health').textContent, /前台运行/);
+    app.stop();
+    await pending;
+});
+
+test('收到页面冻结及恢复通知时显示对应运行状态', async () => {
+    const clock = { now: 100000 };
+    const app = scanApp([[dated('111', '2026-11-13')]], { clock, imageImpl: () => ({ abort() {} }) });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadAll();
+    app.documentEvent('freeze');
+    assert.match(app.element('#runtime-health').textContent, /收到冻结通知/);
+    clock.now += 20000;
+    app.documentEvent('resume');
+    assert.match(app.element('#runtime-health').textContent, /检测到计时中断 00:00:20/);
+    app.stop();
+    await pending;
+});
+
+test('图片全部读取后仍在保存 ZIP 时，不误报剩余零秒或已完成', async () => {
+    const clock = { now: 100000 };
+    const app = scanApp([[dated('111', '2026-11-13')]], {
+        clock, downloadImpl: () => ({ abort() {} }),
+    });
+    app.element('#pages').value = '1';
+    await app.scan();
+    const pending = app.downloadDates();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(app.downloads.length, 1);
+    assert.equal(app.element('#progress-fill').style.width, '100%');
+    assert.equal(app.element('#task-remaining').textContent, '正在本地保存');
+    assert.equal(app.element('#task-finish').textContent, '等待保存完成');
+    clock.now += 2000;
+    app.tickWatch();
+    app.downloads[0].onload();
+    await pending;
+    assert.equal(app.element('#task-elapsed').textContent, '00:00:02');
+    assert.equal(app.element('#task-remaining').textContent, '任务已结束');
+});
+
+test('扫描时间预测注明按页数上限估计，并可提前停止', async () => {
+    const clock = { now: 100000 };
+    const responses = [];
+    const app = scanApp([], { clock, fetchImpl: (url, options) => new Promise((resolve, reject) => {
+        responses.push(resolve);
+        options.signal.addEventListener('abort', () => reject(new DOMException('取消', 'AbortError')));
+    }) });
+    const pending = app.scan();
+    assert.equal(app.element('#remaining-label').textContent, '剩余（按页数上限）');
+    assert.equal(app.element('#task-finish').textContent, '扫描可能提前结束');
+    for (let second = 0; second < 3; second += 1) { clock.now += 1000; app.tickWatch(); }
+    responses[0]({ ok: true, status: 200, text: async () => JSON.stringify({ ok: 1,
+        data: { list: [dated('111', '2026-11-13')] } }) });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(app.element('#task-remaining').textContent, '约 00:00:27');
+    app.stop();
+    await pending;
+    assert.equal(app.element('#task-remaining').textContent, '任务已结束');
+});
+
+test('恰好达到单包字节预算时仍只保存一个月份包', async () => {
+    const app = scanApp([[dated('111', '2026-11-13')]], { zipByteLimit: 8 });
+    app.element('#pages').value = '1';
+    await app.scan();
+    await app.downloadDates();
+    assert.equal(app.downloads.length, 1);
+    assert.equal(app.downloads[0].name, '测试账号_12345_2026-11.zip');
+});
+
+test('超出大小预算才分包，各包保持年月单层目录且不丢失图片', async () => {
+    const app = scanApp([[dated('111', '2026-11-13'), dated('222', '2026-11-12')]], { zipByteLimit: 8 });
+    app.element('#start').value = '2026-11-01';
+    app.element('#pages').value = '1';
+    await app.scan();
+    await app.downloadDates();
+    assert.equal(app.downloads.length, 2);
+    assert.equal(app.downloads[0].name, '测试账号_12345_2026-11_第01包.zip');
+    assert.equal(app.downloads[1].name, '测试账号_12345_2026-11_第02包.zip');
+    const paths = [];
+    for (const [index, download] of app.downloads.entries()) {
+        const files = zipFiles(Buffer.from(await download.url.arrayBuffer()));
+        assert.ok([...files.keys()].every((name) => name.split('/').length === 2 && name.startsWith('2026-11/')));
+        const manifest = JSON.parse(files.get('2026-11/归档清单.json').toString());
+        assert.equal(manifest.part, index + 1);
+        assert.equal(manifest.images.length, 2);
+        paths.push(...manifest.images.map((image) => image.path));
+    }
+    assert.equal(new Set(paths).size, 4);
+});
+
+test('后续大小分包保存失败时只保留已经保存分包的历史', async () => {
+    let saves = 0;
+    const app = scanApp([[dated('111', '2026-11-13'), dated('222', '2026-11-12')]], {
+        zipByteLimit: 8, downloadImpl: (options) => {
+            saves += 1;
+            queueMicrotask(() => saves === 1 ? options.onload() : options.onerror({ error: 'not_succeeded' }));
+        },
+    });
+    app.element('#start').value = '2026-11-01';
+    app.element('#pages').value = '1';
+    await app.scan();
+    await app.downloadDates();
+    const history = app.storage.get('archive-history-v1:12345');
+    assert.deepEqual(Object.keys(history.posts), ['post-111']);
+    assert.equal(Object.keys(history.posts['post-111'].images).length, 2);
+    assert.match(app.element('.status').textContent, /已保存 1 包 \/ 2 张/);
+    assert.equal(app.element('#stat-pending').textContent, '2');
 });
