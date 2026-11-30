@@ -1,0 +1,10 @@
+{
+  "title": "SHARP 空间照片研究预览",
+  "type": "web",
+  "file": "index.html",
+  "general": {
+    "properties": {
+      "parallax": { "type": "slider", "text": "鼠标视差强度", "value": 50, "min": 0, "max": 100, "order": 0 }
+    }
+  }
+}
