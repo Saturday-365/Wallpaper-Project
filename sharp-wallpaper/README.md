@@ -15,19 +15,35 @@ python -m venv output/sharp-qt-env
 
 ### 从照片到壁纸
 
+工作台顶部有“制作壁纸”“模型管理”和“导入指南”三个标签，绿色下划线标出当前页。即使 Windows 使用深色配色，工作台仍使用浅色界面。展开裁切比例、画布档位或导出格式时，当前选项以深绿底白字显示；也可用方向键移动，按 Enter 确认或 Esc 收起列表。
+
 1. 双击仓库里的 [start-qt.cmd](start-qt.cmd)，将一张 JPG 或 PNG 拖到左侧画布，或点击“选择照片…”。
 2. 选择“自由裁切”或固定比例，例如 16:9、16:10、4:3。拖动框内可移动选区，拖动四角可调整尺寸；按住 `Shift` 拖动可重新框选。“恢复全图”会清除本次裁切。滚轮和“适应窗口”只调整预览倍率，右侧“选区”显示实际用于导出的原图像素尺寸。
 3. 选择画布像素上限（默认 1080p）。例如，4:3 选区为 1780 × 1335 时，选择“原图像素”会得到 2,376,300 像素的有效上限；实际播放尺寸还取决于窗口和显卡。
-4. 选择项目文件夹或 ZIP，确认保存位置，点击“生成并导出”。默认位置是当前用户“图片”目录下的“空间壁纸”。状态栏会显示模型加载、重建和打包进度。完成后点击“打开导出位置”，可用浏览器打开作品里的 `index.html` 预览；ZIP 需先解压。
+4. 选择项目文件夹或 ZIP，确认保存位置，点击“生成并导出”。首次使用会读取原版生成器记住的目录，若没有记录则使用“图片”目录下的“空间壁纸”。成功后会记住本次目录、画布档位和导出格式。打开“导入指南”可定位上次导出的作品和 Wallpaper Engine 的本地项目目录。ZIP 需先全部解压。
 
 ### 模型和启动问题
 
-Qt 界面通过独立进程调用现有导出脚本。若提示“缺少模型”，可在原版生成器的“模型管理”下载模型。Qt 按以下顺序定位权重：显式设置的 `SHARP_WALLPAPER_MODEL`，仓库中的 `output/sharp-runtime/sharp.pt`，当前用户的 `%LOCALAPPDATA%\SharpWallpaper\models\sharp_2572gikvuh.pt`。如果手动设置了环境变量，请确认它指向现有的权重文件。
+打开 Qt 的“模型管理”即可从苹果下载约 2.81 GB 的模型。点击“暂停下载”或关闭窗口会保留已写入的部分，下次可继续。下载完成后会校验文件大小和 SHA-256，通过后切回“制作壁纸”即可导出。
+
+工作台启动时在后台依次检查环境变量 `SHARP_WALLPAPER_MODEL` 指向的文件、运行库的 `sharp.pt` 和当前用户的模型目录，采用首个校验通过的模型。“正在使用”显示实际路径。若已手动放入权重，可点击“重新检查”。
+
+| 在哪里找 | 内容 |
+| --- | --- |
+| `%LOCALAPPDATA%\SharpWallpaper\models\` | Qt 和原版共用的下载模型。`.part` 文件保存可续传的下载进度。 |
+| `%LOCALAPPDATA%\SharpWallpaper\settings.ini` | 上次成功导出的目录、画布档位、格式和作品路径。 |
+| `%LOCALAPPDATA%\SharpWallpaper\cache\matplotlib\` | 推理时使用的默认 Matplotlib 缓存。 |
 
 若双击后看不到窗口，可从仓库根目录运行下面的命令查看启动错误。提示找不到 `PySide6` 或 `PIL` 时，使用本节的安装命令补齐界面环境。若窗口能打开，但导出时提示“无法启动 SHARP 推理环境”，请检查 `output\sharp-runtime\venv\Scripts\python.exe` 是否存在。
 
 ```powershell
 .\output\sharp-qt-env\Scripts\python.exe .\sharp-wallpaper\qt_prototype.py
+```
+
+开发者可在 Windows 的仓库根目录执行以下离线测试，核对断点续传、错误分段响应、服务器返回完整文件以及 SHA-256 校验失败时的处理。
+
+```powershell
+.\output\sharp-qt-env\Scripts\python.exe -m unittest discover -s sharp-wallpaper/tests -v
 ```
 
 ## 换电脑使用（Windows x64 便携包）
@@ -52,7 +68,7 @@ Qt 界面通过独立进程调用现有导出脚本。若提示“缺少模型�
 ## 导入 Wallpaper Engine
 
 1. Qt 工作台导出成功后点击“打开导出位置”；原版生成器也可从“导入指南”打开该位置。如果导出的是 ZIP，先全部解压，找到直接包含 `project.json` 的作品文件夹。
-2. 在 Steam 库中右键 Wallpaper Engine，选择“管理 → 浏览本地文件”，打开 `projects\myprojects`。原版生成器的“导入指南”也提供“打开 myprojects 文件夹”按钮。复制整个作品文件夹后，最终路径应为 `wallpaper_engine\projects\myprojects\作品名\project.json`。
+2. 在“导入指南”中点击“打开 myprojects 文件夹”。若工作台未找到安装目录，可在 Steam 库中右键 Wallpaper Engine，选择“管理 → 浏览本地文件”，在工作台里选中该安装目录。复制整个作品文件夹后，最终路径应为 `wallpaper_engine\projects\myprojects\作品名\project.json`。
 3. 在 Wallpaper Engine 的“已安装”中按照片文件名找到并应用壁纸，可在右侧调整“鼠标视差强度”。只想先看效果时，也可用支持 WebGL 2 的浏览器打开作品中的 `index.html`。
 
 同名输出会自动添加编号。模型推理在制作端本地完成，播放端只需要 Wallpaper Engine。

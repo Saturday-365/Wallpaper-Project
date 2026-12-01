@@ -1,19 +1,20 @@
 """空间壁纸 Qt 制作界面；SHARP 推理通过独立进程执行。"""
 
-import os
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from PySide6.QtCore import QProcess, QProcessEnvironment, QStandardPaths, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QImage, QPixmap
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QStandardPaths, Qt
+from PySide6.QtGui import QColor, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+    QListView, QMainWindow, QMessageBox, QProgressBar, QPushButton, QStyledItemDelegate,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
-from export_wallpaper import APP_DIR, RUNTIME
+from export_wallpaper import APP_DIR, RUNTIME, USER_DATA
 from qt_crop_view import CropView
+from qt_workspace_pages import GuidePage, ModelPage
 
 
 RATIOS = {"自由裁切": None, "16:9": (16, 9), "16:10": (8, 5), "4:3": (4, 3),
@@ -37,18 +38,8 @@ def load_preview(path):
         return QPixmap.fromImage(image), width, height
 
 
-def model_path():
-    override = os.environ.get("SHARP_WALLPAPER_MODEL")
-    if override:
-        return Path(override)
-    bundled = RUNTIME / "sharp.pt"
-    if bundled.is_file():
-        return bundled
-    return Path(os.environ["LOCALAPPDATA"]) / "SharpWallpaper/models/sharp_2572gikvuh.pt"
-
-
 STYLE = """
-QMainWindow, QWidget#root { background: #f0f2ee; color: #202b25; }
+QMainWindow, QWidget#root, ModelPage, GuidePage { background: #f0f2ee; color: #202b25; }
 QWidget { font-family: "Microsoft YaHei UI"; font-size: 10pt; }
 QLabel { color: #23332a; }
 QLabel#heading { font-size: 20pt; font-weight: bold; }
@@ -58,11 +49,52 @@ QFrame#panel { background: #ffffff; border: 1px solid #d7dfd7; border-radius: 10
 QPushButton, QComboBox, QLineEdit { border: 1px solid #becac0; border-radius: 5px;
     padding: 6px 9px; background: #ffffff; color: #25332b; }
 QPushButton:hover { background: #e8f0e9; }
+QPushButton:focus, QComboBox:focus, QLineEdit:focus { border-color: #286342; }
+QComboBox:hover:enabled { border-color: #64876e; }
 QPushButton#primary { background: #286342; color: white; font-weight: bold; padding: 10px; }
-QPushButton:disabled, QPushButton#primary:disabled { background: #e6eae5; color: #78857c; }
+QPushButton:disabled, QPushButton#primary:disabled, QComboBox:disabled, QLineEdit:disabled {
+    background: #e6eae5; color: #57665c; border-color: #cbd4cd; }
+QListView#choices { background: #ffffff; color: #25332b; border: 1px solid #aab8af;
+    selection-background-color: #286342; selection-color: #ffffff; outline: none; }
+QListView#choices::item { padding: 5px 9px; }
+QListView#choices::item:hover:!selected { background: #e6efe8; color: #25332b; }
+QListView#choices::item:selected { background: #286342; color: #ffffff; }
+QListView#choices::item:disabled { background: #f4f5f3; color: #657168; }
 QProgressBar { max-height: 5px; border: none; background: #dce5dc; }
 QProgressBar::chunk { background: #41865c; }
+QTabWidget::pane { border: 0; background: #f0f2ee; }
+QTabBar::tab { padding: 8px 18px; background: #f0f2ee; color: #405047;
+    border: 1px solid transparent; border-bottom: 3px solid transparent; }
+QTabBar::tab:!selected:hover { background: #e0e9e2; color: #203e2a; }
+QTabBar::tab:selected { background: #e1ece3; color: #194b30; border-bottom-color: #286342; }
 """
+
+
+def apply_workbench_theme(app):
+    # 弹层窗口和列表委托也读取调色板，确保文字与所在表面使用同一套颜色。
+    app.setStyle("Fusion")
+    palette = app.style().standardPalette()
+    role = QPalette.ColorRole
+    for key, color in {
+        role.Window: "#f0f2ee", role.WindowText: "#25332b", role.Base: "#ffffff",
+        role.AlternateBase: "#f4f5f3", role.Text: "#25332b", role.Button: "#ffffff",
+        role.ButtonText: "#25332b", role.Highlight: "#286342", role.HighlightedText: "#ffffff",
+        role.ToolTipBase: "#ffffff", role.ToolTipText: "#25332b",
+    }.items():
+        palette.setColor(key, QColor(color))
+    for key in (role.Text, role.WindowText, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, key, QColor("#657168"))
+    app.setPalette(palette)
+
+
+def choice_box():
+    combo = QComboBox()
+    view = QListView()
+    view.setObjectName("choices")
+    combo.setView(view)
+    # 用列表委托绘制每行，避免原生菜单跳过 Qt 的文本和选中颜色。
+    combo.setItemDelegate(QStyledItemDelegate(combo))
+    return combo
 
 
 def label(text, name):
@@ -77,6 +109,7 @@ class Studio(QMainWindow):
         self.setWindowTitle("空间壁纸工作台 · Qt 原型")
         self.resize(1060, 650)
         self.photo = self.result = None
+        self.settings = QSettings(str(USER_DATA / "settings.ini"), QSettings.Format.IniFormat)
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self.read_output)
         self.process.readyReadStandardError.connect(self.read_errors)
@@ -84,7 +117,13 @@ class Studio(QMainWindow):
         self.process.errorOccurred.connect(self.process_error)
         root = QWidget()
         root.setObjectName("root")
-        self.setCentralWidget(root)
+        self.tabs = QTabWidget()
+        self.setCentralWidget(self.tabs)
+        self.tabs.addTab(root, "制作壁纸")
+        self.models = ModelPage()
+        self.guide = GuidePage()
+        self.tabs.addTab(self.models, "模型管理")
+        self.tabs.addTab(self.guide, "导入指南")
         self.setStyleSheet(STYLE)
         layout = QVBoxLayout(root)
         layout.setContentsMargins(22, 16, 22, 18)
@@ -127,7 +166,7 @@ class Studio(QMainWindow):
         controls.setSpacing(9)
         controls.addWidget(label("裁切", "section"))
         row = QHBoxLayout()
-        self.ratio = QComboBox()
+        self.ratio = choice_box()
         self.ratio.addItems(RATIOS.keys())
         self.ratio.setAccessibleName("裁切比例")
         row.addWidget(self.ratio, 1)
@@ -140,22 +179,33 @@ class Studio(QMainWindow):
         controls.addSpacing(10)
         controls.addWidget(label("导出设置", "section"))
         controls.addWidget(QLabel("画布像素上限"))
-        self.quality = QComboBox()
+        self.quality = choice_box()
+        self.quality.setAccessibleName("画布像素上限")
         for key, title in zip(QUALITIES, ("720p", "1080p", "1440p", "4K", "原图像素")):
             self.quality.addItem(title, key)
-        self.quality.setCurrentIndex(1)
+        index = self.quality.findData(self.settings.value("quality", "1080p"))
+        self.quality.setCurrentIndex(index if index >= 0 else 1)
         controls.addWidget(self.quality)
         self.pixels = label("选择照片后显示可用像素", "muted")
         controls.addWidget(self.pixels)
         controls.addWidget(QLabel("导出格式"))
-        self.mode = QComboBox()
+        self.mode = choice_box()
+        self.mode.setAccessibleName("导出格式")
         self.mode.addItem("Wallpaper Engine 项目文件夹", "folder")
         self.mode.addItem("ZIP 压缩包", "zip")
+        self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings.value("format", "folder"))))
         controls.addWidget(self.mode)
         controls.addWidget(QLabel("保存位置"))
         dest_row = QHBoxLayout()
         pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
-        self.destination = QLineEdit(str(Path(pictures) / "空间壁纸"))
+        folder = self.settings.value("destination", "", type=str)
+        if not folder:
+            # 首次使用 Qt 时读取原版记住的导出目录。
+            try:
+                folder = (RUNTIME / "export-directory.txt").read_text(encoding="utf-8-sig").strip()
+            except (OSError, UnicodeError):
+                pass
+        self.destination = QLineEdit(folder if Path(folder).is_absolute() else str(Path(pictures) / "空间壁纸"))
         dest_row.addWidget(self.destination)
         browse = QPushButton("浏览…")
         browse.clicked.connect(self.pick_folder)
@@ -174,7 +224,7 @@ class Studio(QMainWindow):
         self.progress.hide()
         layout.addWidget(self.progress)
         self.open_result = QPushButton("打开导出位置")
-        self.open_result.clicked.connect(self.show_result)
+        self.open_result.clicked.connect(self.guide.open_export)
         self.open_result.hide()
         header.insertWidget(2, self.open_result)
         self.ratio.currentTextChanged.connect(lambda name: self.view.set_ratio(RATIOS[name]))
@@ -183,6 +233,10 @@ class Studio(QMainWindow):
         self.generate.setEnabled(False)
         self.ratio.setEnabled(False)
         self.reset.setEnabled(False)
+        last = self.settings.value("lastExport", "", type=str)
+        if last and Path(last).is_absolute():
+            self.guide.set_export(Path(last))
+            self.open_result.setVisible(Path(last).exists())
 
     def pick_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择照片", "", "照片 (*.jpg *.jpeg *.png)")
@@ -237,12 +291,14 @@ class Studio(QMainWindow):
         if not folder.is_absolute():
             QMessageBox.warning(self, "保存位置", "请选择完整的导出目录。")
             return
-        model = model_path()
-        if not model.is_file():
-            QMessageBox.warning(self, "缺少模型", "请先在原版生成器的“模型管理”下载模型，再回来生成。")
+        model = self.models.model
+        if not model or not model.is_file():
+            self.tabs.setCurrentWidget(self.models)
+            if model:
+                self.models.start("check")
             return
         python = RUNTIME / ("python/python.exe" if (RUNTIME / "python").is_dir() else "venv/Scripts/python.exe")
-        args = ["-X", "utf8", "-u", str(APP_DIR / "export_wallpaper.py"), str(self.photo),
+        args = ["-B", "-X", "utf8", "-u", str(APP_DIR / "export_wallpaper.py"), str(self.photo),
                 str(folder), self.mode.currentData(), "--quality", self.quality.currentData()]
         if self.view.crop != self.view.bounds:
             args.extend(["--crop", *map(str, self.view.crop_pixels())])
@@ -281,25 +337,31 @@ class Studio(QMainWindow):
         self.set_busy(False)
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
             self.status.setText(f"已导出　{self.result}")
+            self.guide.set_export(self.result)
+            self.settings.setValue("destination", self.destination.text().strip())
+            self.settings.setValue("quality", self.quality.currentData())
+            self.settings.setValue("format", self.mode.currentData())
+            self.settings.setValue("lastExport", str(self.result))
+            self.settings.sync()
+            if self.settings.status() != QSettings.Status.NoError:
+                self.status.setText(f"已导出　{self.result}（用户设置保存失败）")
             self.open_result.show()
         else:
             self.status.setText("生成失败，可调整后重试。")
             QMessageBox.warning(self, "生成失败", self.errors.decode("utf-8", "replace").strip() or "生成进程异常退出。")
-
-    def show_result(self):
-        directory = self.result if self.result.is_dir() else self.result.parent
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
 
     def closeEvent(self, event):
         if self.process.state() != QProcess.ProcessState.NotRunning:
             self.status.setText("正在生成，请在导出完成后关闭窗口。")
             event.ignore()
         else:
+            self.models.shutdown()
             super().closeEvent(event)
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    apply_workbench_theme(app)
     window = Studio()
     window.show()
     sys.exit(app.exec())

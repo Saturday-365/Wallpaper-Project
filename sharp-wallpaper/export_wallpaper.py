@@ -14,6 +14,7 @@ import zipfile
 APP_DIR = Path(__file__).resolve().parent
 PORTABLE = (APP_DIR / "runtime").is_dir()
 RUNTIME = APP_DIR / "runtime" if PORTABLE else APP_DIR.parent / "output" / "sharp-runtime"
+USER_DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "SharpWallpaper"
 
 
 def report(kind, text):
@@ -27,7 +28,7 @@ def reconstruct(photo, ply, preview, crop=None):
         raise ValueError(f"请检查本机 SHARP 源码和模型目录：{RUNTIME}")
     sys.path.insert(0, str(source))
     os.environ["HF_HUB_OFFLINE"] = "1"
-    os.environ.setdefault("MPLCONFIGDIR", str(RUNTIME))
+    os.environ.setdefault("MPLCONFIGDIR", str(USER_DATA / "cache" / "matplotlib"))
     import torch
     from PIL import Image, ImageOps
     from sharp.cli.predict import predict_image

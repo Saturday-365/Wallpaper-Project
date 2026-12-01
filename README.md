@@ -4,11 +4,11 @@
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
-| 将 JPG、PNG 制作成带鼠标视差的 Wallpaper Engine 壁纸 | [空间壁纸生成器](sharp-wallpaper/README.md)可导出项目文件夹或 ZIP。想直接在大图上移动、缩放裁切框，可试用 [Qt 制作界面](sharp-wallpaper/README.md#qt-制作界面)。 |
+| 将 JPG、PNG 制作成带鼠标视差的 Wallpaper Engine 壁纸 | 在 [Qt 工作台](sharp-wallpaper/README.md#qt-制作界面)中下载或复用模型，在大图上裁切并导出项目文件夹或 ZIP，再按内置指南导入 Wallpaper Engine。 |
 | 按账号和日期下载微博图片，按月打包 | 在 Chrome 或 Edge 安装[微博图片归档助手](tampermonkey/README.md)，从目标账号主页开始扫描。 |
 | 批量修复图片固定区域、按日期整理，或导入微博数据 | 启动 Windows 桌面归档器，在“本地图片整理”中选择图片或月度 ZIP；“微博数据归档”可导入 JSON 或详情 HTML。 |
 
-已打包的版本见 [GitHub Releases](https://github.com/Saturday-365/Wallpaper-Project/releases)。空间壁纸的裁切比例和画布档位属于 `v1.0.0` 之后的源码功能。
+Qt 工作台从源码启动。使用 `v1.0.0` 便携包时，按[原版生成器说明](sharp-wallpaper/README.md#用原版生成器制作壁纸)操作；裁切比例和画布档位在该版本之后加入。[GitHub Releases](https://github.com/Saturday-365/Wallpaper-Project/releases)
 
 ## 本地批量去水印与整理
 
