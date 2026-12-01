@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qt_model_worker as worker
 
 
-@unittest.skipUnless(sys.platform == "win32", "下载锁与 Windows 生成器共享")
+@unittest.skipUnless(sys.platform == "win32", "模型下载使用 Windows 文件锁")
 class ModelResumeTest(unittest.TestCase):
     data = b"small model fixture"
 

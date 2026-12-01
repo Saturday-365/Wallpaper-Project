@@ -1,0 +1,124 @@
+"""从同一份 Qt 工作台程序目录生成按需下载版 ZIP 和 Inno Setup 安装包。"""
+
+import argparse
+import hashlib
+from importlib.metadata import distributions
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
+
+PACKAGE = APP / "qt-package"
+VERSION = "1.1.1"
+LAUNCHER = "空间壁纸工作台.exe"
+
+
+def checked_asset(name, url, digest):
+    path = cached(name, url)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"构建资源校验失败，请检查缓存文件 {path}")
+    return path
+
+
+def find_iscc():
+    candidates = [os.environ.get("ISCC"), shutil.which("ISCC.exe")]
+    for base in (Path(os.environ["LOCALAPPDATA"]) / "Programs", Path(os.environ["ProgramFiles(x86)"])):
+        candidates.append(base / "Inno Setup 6/ISCC.exe")
+    for path in candidates:
+        if path and Path(path).is_file():
+            return Path(path).resolve()
+    raise ValueError("请安装 Inno Setup 6，或将 ISCC 环境变量指向 ISCC.exe。")
+
+
+def add_qt(payload):
+    source = ROOT / "output/sharp-qt-env/Lib/site-packages"
+    site = payload / "runtime/python/Lib/site-packages"
+    qt = source / "PySide6"
+    if not (qt / "QtWidgets.pyd").is_file():
+        raise ValueError("请先按 README 安装 Qt 工作台的 x64 界面环境。")
+    dest = site / "PySide6"
+    dest.mkdir()
+    # Widgets 使用动态 Qt 库和 Windows 平台插件，避免附带 Qt Designer、QML 工具链。
+    for file in [*qt.glob("*.py"), qt / "pyside6.abi3.dll",
+                 *(qt / f"Qt{module}.pyd" for module in ("Core", "Gui", "Widgets")),
+                 *(qt / f"Qt6{module}.dll" for module in ("Core", "Gui", "Widgets"))]:
+        shutil.copy2(file, dest)
+    copy_tree(qt / "support", dest / "support")
+    (dest / "plugins/platforms").mkdir(parents=True)
+    shutil.copy2(qt / "plugins/platforms/qwindows.dll", dest / "plugins/platforms")
+    copy_tree(source / "shiboken6", site / "shiboken6", {Path("include"), Path("lib")})
+    for info in distributions(path=[str(source)]):
+        if info.metadata["Name"].lower().replace("-", "_") in {"pyside6_essentials", "shiboken6"}:
+            for rel in info.files or ():
+                if rel.parts[0].endswith(".dist-info") and rel.name != "RECORD":
+                    target = site / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(info.locate_file(rel), target)
+    licenses = payload / "runtime/licenses"
+    for name, digest in [
+        ("GPL-3.0-only", "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0"),
+        ("LGPL-3.0-only", "996af0513df21f7496288951c41428a03c174e9e4a9d63665c57d670f845ccb1"),
+    ]:
+        file = name + ".txt"
+        url = f"https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/{file}"
+        shutil.copyfile(checked_asset(file, url, digest), licenses / file)
+    for name in ("qt_prototype.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py"):
+        shutil.copyfile(APP / name, payload / name)
+
+
+def build(version):
+    if not re.fullmatch(r"\d{1,5}\.\d{1,5}\.\d{1,5}", version) or any(int(n) >= 65535 for n in version.split(".")):
+        raise ValueError("版本号须为三个 0 至 65534 的整数，例如 1.1.0。")
+    iscc = find_iscc()
+    messages = checked_asset("Inno-6.7.3-ChineseSimplified.isl",
+                             "https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl",
+                             "7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278")
+    DIST.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DIST) as temp:
+        stage = Path(temp)
+        payload = stage / "app"
+        print("正在组装 Qt、SHARP 和嵌入式运行库…", flush=True)
+        prepare_runtime(payload)
+        add_qt(payload)
+        attributes = stage / "Version.cs"
+        attributes.write_text(f'using System.Reflection;\n[assembly: AssemblyVersion("{version}.0")]\n'
+                              f'[assembly: AssemblyFileVersion("{version}.0")]\n', encoding="ascii")
+        csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        subprocess.run([csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/codepage:65001",
+                        "/reference:System.Windows.Forms.dll", f"/out:{payload / LAUNCHER}",
+                        PACKAGE / "Launcher.cs", attributes], check=True)
+        (payload / "使用说明.txt").write_text(
+            f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
+            "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片制作壁纸。\n"
+            "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
+            "Qt、PySide6、Shiboken 使用动态链接；许可文本位于 runtime/licenses，组件版本见包内元数据。\n"
+            "上游源码：https://code.qt.io/cgit/qt/qtbase.git/ 和 https://code.qt.io/cgit/pyside/pyside-setup.git/\n"
+            "Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research Model License Agreement.\n"
+            "模型许可见 runtime/source/ml-sharp-main/LICENSE_MODEL。\n", encoding="utf-8-sig")
+        # 从发布目录之外启动，及早发现 _pth 路径、Qt DLL 或解释器依赖遗漏。
+        system = Path(os.environ["WINDIR"])
+        clean_env = {**os.environ, "PATH": os.pathsep.join(map(str, (system / "System32", system)))}
+        subprocess.run([payload / "runtime/python/python.exe", "-B", "-X", "utf8", "-c",
+                        "from qt_prototype import Studio; from qt_model_worker import check; import torch"],
+                       cwd=stage, env=clean_env, check=True)
+        prefix = f"SharpWallpaper-Qt-{version}-Windows-x64"
+        portable = stage / f"{prefix}-Lite.zip"
+        installer = stage / f"{prefix}-Setup.exe"
+        print("正在生成便携 ZIP…", flush=True)
+        zip_payload(payload, portable)
+        print("正在编译 Inno Setup 安装包…", flush=True)
+        subprocess.run([iscc, "/Q", f"/DAppVersion={version}", f"/DPayload={payload}",
+                        f"/DOutputPath={stage}", f"/DChineseMessages={messages}", PACKAGE / "workbench.iss"], check=True)
+        for artifact in (portable, installer):
+            artifact.replace(DIST / artifact.name)
+            print(DIST / artifact.name, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", default=VERSION, help="安装包、启动器及 ZIP 共用的产品版本号")
+    build(parser.parse_args().version)

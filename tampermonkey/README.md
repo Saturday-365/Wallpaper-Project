@@ -1,6 +1,6 @@
 # 微博图片归档助手 · Tampermonkey 版
 
-在微博账号主页按日期扫描图片，核对大图候选，逐张下载或按月份保存 ZIP。当前脚本版本为 `0.9.1`。月包可直接交给桌面归档器整理，解压后的 JPG、PNG 也可以用来制作空间壁纸。[项目首页](../README.md) · [空间壁纸生成器](../sharp-wallpaper/README.md)
+在微博账号主页按日期扫描图片，核对大图候选，逐张下载或按月份保存 ZIP。项目 v1.1.1 随附脚本 0.9.1。月包可直接交给桌面归档器整理，解压后的 JPG、PNG 也可拖入 Qt 工作台制作壁纸。[下载此版脚本](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/weibo-image-archiver.user.js) · [Qt 工作台使用手册](../sharp-wallpaper/README.md) · [项目首页](../README.md)
 
 ## 安装与首次归档
 

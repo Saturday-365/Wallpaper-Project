@@ -1,14 +1,14 @@
-# Wallpaper-Project · 图片归档与空间壁纸制作
+# Wallpaper-Project · 空间壁纸制作与图片归档
 
-本项目包含三个可独立使用的工具。制作空间壁纸时，可以直接使用自己的照片，也可以使用归档后整理好的图片。
+用 Qt 空间壁纸工作台将一张 JPG 或 PNG 制作成随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。工作台在本机运行 Apple SHARP，支持裁切、选择画布像素上限，并在导出时显示进度和预计完成时刻。仓库还提供用于收集微博图片的油猴脚本，以及批量整理本地照片的桌面归档器。
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
-| 将 JPG、PNG 制作成带鼠标视差的 Wallpaper Engine 壁纸 | 在 [Qt 工作台](sharp-wallpaper/README.md#qt-制作界面)中下载或复用模型，在大图上裁切并导出项目文件夹或 ZIP，再按内置指南导入 Wallpaper Engine。 |
+| 在 Windows x64 上制作壁纸 | 下载 v1.1.1 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/SharpWallpaper-Qt-1.1.1-Windows-x64-Setup.exe)或[便携 ZIP](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/SharpWallpaper-Qt-1.1.1-Windows-x64-Lite.zip)，打开工作台的“模型管理”，首次使用时下载约 2.81 GB 的模型。 |
 | 按账号和日期下载微博图片，按月打包 | 在 Chrome 或 Edge 安装[微博图片归档助手](tampermonkey/README.md)，从目标账号主页开始扫描。 |
 | 批量修复图片固定区域、按日期整理，或导入微博数据 | 启动 Windows 桌面归档器，在“本地图片整理”中选择图片或月度 ZIP；“微博数据归档”可导入 JSON 或详情 HTML。 |
 
-Qt 工作台从源码启动。使用 `v1.0.0` 便携包时，按[原版生成器说明](sharp-wallpaper/README.md#用原版生成器制作壁纸)操作；裁切比例和画布档位在该版本之后加入。[GitHub Releases](https://github.com/Saturday-365/Wallpaper-Project/releases)
+模型就绪后，拖入照片并导出项目文件夹或 ZIP，再按工作台内的“导入指南”应用壁纸。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v1.1.1 更新说明](docs/releases/v1.1.1.md)
 
 ## 本地批量去水印与整理
 

@@ -1,6 +1,8 @@
 """从本地照片生成可供 Wallpaper Engine 使用的项目或 ZIP。"""
 
 import argparse
+from contextlib import ExitStack
+from datetime import datetime, timedelta
 import json
 import logging
 import os
@@ -9,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 APP_DIR = Path(__file__).resolve().parent
@@ -21,7 +24,53 @@ def report(kind, text):
     print(f"{kind}\t{text}", flush=True)
 
 
-def reconstruct(photo, ply, preview, crop=None):
+class ExportProgress:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.percent = -1
+        self.stage = ""
+
+    def update(self, percent, stage=None):
+        if percent < self.percent or (percent == self.percent and stage is None):
+            return
+        if stage:
+            self.stage = stage
+            report("STAGE", stage)
+        self.percent = percent
+        elapsed = time.monotonic() - self.started
+        timing = ""
+        # 百分比按各阶段工作量加权，用本次运行速度估算本地完成时刻。
+        if 0 < percent < 100 and elapsed >= 1:
+            remaining = max(1, round(elapsed * (100 - percent) / percent))
+            finish = datetime.now() + timedelta(seconds=remaining)
+            timing = f"　预计 {finish:%H:%M:%S} 完成"
+        elif percent < 100:
+            timing = "　正在估算完成时间"
+        report("PROGRESS", f"{percent}\t{percent}%　{self.stage}{timing}")
+
+
+def track_inference(model, progress, hooks):
+    # 按实际完成的编码层更新；SHARP 模型结构变化时仍可使用阶段进度。
+    name = "monodepth_model.monodepth_predictor.encoder.patch_encoder.blocks"
+    modules = dict(model.named_modules())
+    blocks = modules.get(name, ())
+    for index, block in enumerate(blocks, 1):
+        percent = 16 + 44 * index // len(blocks)
+        hook = block.register_forward_hook(lambda *_args, p=percent: progress.update(p))
+        hooks.callback(hook.remove)
+    for name, percent, stage in (
+        ("monodepth_model.monodepth_predictor.encoder", 65, "正在合成深度图"),
+        ("monodepth_model", 77, "正在重建三维场景"),
+        ("feature_model", 89, "正在生成三维高斯点"),
+    ):
+        if name in modules:
+            hook = modules[name].register_forward_hook(lambda *_args, p=percent, s=stage: progress.update(p, s))
+            hooks.callback(hook.remove)
+
+
+def reconstruct(photo, ply, preview, crop=None, progress=None):
+    if progress is None:
+        progress = ExportProgress()
     source = RUNTIME / "source" / "ml-sharp-main" / "src"
     weights = Path(os.environ.get("SHARP_WALLPAPER_MODEL") or RUNTIME / "sharp.pt")
     if not (source / "sharp").is_dir() or not weights.is_file():
@@ -59,17 +108,19 @@ def reconstruct(photo, ply, preview, crop=None):
     cover.convert("RGB").save(preview, quality=89)
     torch.set_num_threads(min(6, os.cpu_count() or 1))
     with torch.inference_mode():
-        report("STAGE", "正在加载本地 SHARP 模型…")
+        progress.update(6, "正在加载 SHARP 模型")
         # 映射参数可降低 CPU 推理的峰值内存。
         params = torch.load(weights, map_location="cpu", weights_only=True, mmap=True)
         model = create_predictor(PredictorParams())
         model.load_state_dict(params, assign=True)
         del params
         model.eval()
-        report("STAGE", "正在从照片重建三维场景，请稍候…")
-        gaussians = predict_image(model, image, focal, torch.device("cpu"))
+        progress.update(16, "正在估计照片深度")
+        with ExitStack() as hooks:
+            track_inference(model, progress, hooks)
+            gaussians = predict_image(model, image, focal, torch.device("cpu"))
         del model
-        report("STAGE", "正在保存三维场景…")
+        progress.update(91, "正在保存三维场景")
         save_ply(gaussians, focal, image.shape[:2], ply)
 
 
@@ -104,9 +155,10 @@ def export(photo, destination, mode, crop=None, quality="1080p"):
         project = work / "project"
         project.mkdir()
         ply = work / "scene.ply"
-        report("STAGE", "正在读取照片…")
-        reconstruct(photo, ply, project / "preview.jpg", crop)
-        report("STAGE", "正在生成 Wallpaper Engine 网页壁纸…")
+        progress = ExportProgress()
+        progress.update(0, "正在读取照片和推理环境")
+        reconstruct(photo, ply, project / "preview.jpg", crop, progress)
+        progress.update(94, "正在生成网页壁纸")
         built = subprocess.run([node, str(APP_DIR / "build.mjs"), str(ply), str(project), quality],
                                capture_output=True, encoding="utf-8", errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -116,14 +168,23 @@ def export(photo, destination, mode, crop=None, quality="1080p"):
         manifest = json.loads(config.read_text(encoding="utf-8"))
         manifest.update(title=title, preview="preview.jpg")
         config.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        if mode == "folder":
-            return publish(project, destination, title, "")
-        report("STAGE", "正在压缩壁纸项目…")
-        package = work / "wallpaper.zip"
-        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
-            for file in project.iterdir():
-                archive.write(file, f"{title}/{file.name}")
-        return publish(package, destination, title, ".zip")
+        artifact, suffix = project, ""
+        if mode == "zip":
+            progress.update(96, "正在压缩壁纸项目")
+            artifact, suffix = work / "wallpaper.zip", ".zip"
+            files = list(project.iterdir())
+            total = sum(file.stat().st_size for file in files)
+            written = 0
+            with zipfile.ZipFile(artifact, "w", zipfile.ZIP_DEFLATED, compresslevel=4) as archive:
+                for file in files:
+                    archive.write(file, f"{title}/{file.name}")
+                    written += file.stat().st_size
+                    if total:
+                        progress.update(96 + 3 * written // total)
+        progress.update(99, "正在写入导出位置")
+        target = publish(artifact, destination, title, suffix)
+    progress.update(100, "已导出")
+    return target
 
 
 if __name__ == "__main__":

@@ -63,7 +63,7 @@ def download(target):
     import msvcrt
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    # 与原版共用 .lock 和 .part。进程关闭时由 Windows 释放文件锁。
+    # 多个工作台实例使用同一把下载锁。进程关闭时由 Windows 释放锁。
     try:
         guard = Path(str(target) + ".lock").open("a+b")
     except PermissionError as exc:

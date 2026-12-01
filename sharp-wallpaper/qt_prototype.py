@@ -106,7 +106,7 @@ def label(text, name):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("空间壁纸工作台 · Qt 原型")
+        self.setWindowTitle("空间壁纸工作台")
         self.resize(1060, 650)
         self.photo = self.result = None
         self.settings = QSettings(str(USER_DATA / "settings.ini"), QSettings.Format.IniFormat)
@@ -220,7 +220,8 @@ class Studio(QMainWindow):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
         self.progress.hide()
         layout.addWidget(self.progress)
         self.open_result = QPushButton("打开导出位置")
@@ -308,8 +309,9 @@ class Studio(QMainWindow):
         self.errors = bytearray()
         self.result = None
         self.open_result.hide()
+        self.progress.setValue(0)
         self.set_busy(True)
-        self.status.setText("正在启动生成程序…")
+        self.status.setText("0%　正在启动生成程序　正在估算完成时间")
         self.process.start(str(python), args)
 
     def read_output(self):
@@ -319,6 +321,11 @@ class Studio(QMainWindow):
             kind, _, value = line.partition("\t")
             if kind == "STAGE":
                 self.status.setText(value)
+            elif kind == "PROGRESS":
+                percent, _, message = value.partition("\t")
+                if percent.isascii() and percent.isdecimal() and 0 <= int(percent) <= 100 and message:
+                    self.progress.setValue(int(percent))
+                    self.status.setText(message)
             elif kind == "RESULT":
                 self.result = Path(value)
 
@@ -336,7 +343,7 @@ class Studio(QMainWindow):
         self.read_errors()
         self.set_busy(False)
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
-            self.status.setText(f"已导出　{self.result}")
+            self.status.setText(f"100%　已导出　{self.result}")
             self.guide.set_export(self.result)
             self.settings.setValue("destination", self.destination.text().strip())
             self.settings.setValue("quality", self.quality.currentData())
@@ -344,7 +351,7 @@ class Studio(QMainWindow):
             self.settings.setValue("lastExport", str(self.result))
             self.settings.sync()
             if self.settings.status() != QSettings.Status.NoError:
-                self.status.setText(f"已导出　{self.result}（用户设置保存失败）")
+                self.status.setText(f"100%　已导出　{self.result}（用户设置保存失败）")
             self.open_result.show()
         else:
             self.status.setText("生成失败，可调整后重试。")
