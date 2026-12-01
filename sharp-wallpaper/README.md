@@ -2,13 +2,41 @@
 
 把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。本文按当前源码说明操作；`v1.0.0` 的便携包提供模型管理，裁切和画布设置在该标签之后加入。[项目首页](../README.md) · [已发布版本](https://github.com/Saturday-365/Wallpaper-Project/releases)
 
+## Qt 制作界面
+
+这是 Windows 源码原型。只想试裁切时，安装 Qt 和 Pillow 即可。要实际导出壁纸，还需要 Node.js、本仓库的 SHARP 推理环境和模型。全新工作目录可按下文“从源码构建”一节配置；已能用本仓库原版生成器导出的电脑可直接复用推理环境。
+
+在仓库根目录打开 PowerShell，用 64 位 Python 3.12 安装一次界面依赖。
+
+```powershell
+python -m venv output/sharp-qt-env
+.\output\sharp-qt-env\Scripts\python.exe -m pip install "PySide6-Essentials>=6.7,<7" "Pillow>=10,<13"
+```
+
+### 从照片到壁纸
+
+1. 双击仓库里的 [start-qt.cmd](start-qt.cmd)，将一张 JPG 或 PNG 拖到左侧画布，或点击“选择照片…”。
+2. 选择“自由裁切”或固定比例，例如 16:9、16:10、4:3。拖动框内可移动选区，拖动四角可调整尺寸；按住 `Shift` 拖动可重新框选。“恢复全图”会清除本次裁切。滚轮和“适应窗口”只调整预览倍率，右侧“选区”显示实际用于导出的原图像素尺寸。
+3. 选择画布像素上限（默认 1080p）。例如，4:3 选区为 1780 × 1335 时，选择“原图像素”会得到 2,376,300 像素的有效上限；实际播放尺寸还取决于窗口和显卡。
+4. 选择项目文件夹或 ZIP，确认保存位置，点击“生成并导出”。默认位置是当前用户“图片”目录下的“空间壁纸”。状态栏会显示模型加载、重建和打包进度。完成后点击“打开导出位置”，可用浏览器打开作品里的 `index.html` 预览；ZIP 需先解压。
+
+### 模型和启动问题
+
+Qt 界面通过独立进程调用现有导出脚本。若提示“缺少模型”，可在原版生成器的“模型管理”下载模型。Qt 按以下顺序定位权重：显式设置的 `SHARP_WALLPAPER_MODEL`，仓库中的 `output/sharp-runtime/sharp.pt`，当前用户的 `%LOCALAPPDATA%\SharpWallpaper\models\sharp_2572gikvuh.pt`。如果手动设置了环境变量，请确认它指向现有的权重文件。
+
+若双击后看不到窗口，可从仓库根目录运行下面的命令查看启动错误。提示找不到 `PySide6` 或 `PIL` 时，使用本节的安装命令补齐界面环境。若窗口能打开，但导出时提示“无法启动 SHARP 推理环境”，请检查 `output\sharp-runtime\venv\Scripts\python.exe` 是否存在。
+
+```powershell
+.\output\sharp-qt-env\Scripts\python.exe .\sharp-wallpaper\qt_prototype.py
+```
+
 ## 换电脑使用（Windows x64 便携包）
 
 **按需下载版**：将 `SharpWallpaper-Windows-x64-Lite.zip` 解压到可写目录并运行生成器。首次打开会显示“模型管理”，点击“下载模型”即可从苹果官方下载约 2.81 GB 的权重。下载支持取消和续传，SHA-256 校验成功后即可切到“制作壁纸”。下载的模型保存在 `%LOCALAPPDATA%\SharpWallpaper\models`，同一 Windows 用户可在更换软件目录或升级后继续使用。带模型的便携包也可直接识别包内权重。
 
 将打包机 `dist` 目录里的 `SharpWallpaper-Windows-x64.zip` 复制到另一台 64 位 Windows 电脑。在资源管理器中选择“全部解压缩”，解压到可写的短路径（例如 `D:\SharpWallpaper`）。双击解压目录里的 **空间壁纸生成器.exe**，即可拖入照片、选择目录并导出。包内已包含 Python、Node.js、SHARP 模型及推理依赖，制作过程可离线运行。将成品用作桌面壁纸时，在播放电脑上安装 Wallpaper Engine。
 
-## 制作壁纸
+## 用原版生成器制作壁纸
 
 启动便携包中的 `空间壁纸生成器.exe`，或启动从源码构建的 `sharp-wallpaper\WallpaperGenerator.exe`。在“制作壁纸”中把一张 JPG 或 PNG 拖进预览框，也可点击预览框选择文件。
 
@@ -23,8 +51,8 @@
 
 ## 导入 Wallpaper Engine
 
-1. 在生成器的“导入指南”中点击“打开导出位置”。如果导出的是 ZIP，先全部解压，找到直接包含 `project.json` 的作品文件夹。
-2. 点击“打开 myprojects 文件夹”，将整个作品文件夹复制进去。检查最终路径应为 `wallpaper_engine\projects\myprojects\作品名\project.json`。若需手动查找安装位置，在 Steam 库中右键 Wallpaper Engine，选择“管理 → 浏览本地文件”。
+1. Qt 工作台导出成功后点击“打开导出位置”；原版生成器也可从“导入指南”打开该位置。如果导出的是 ZIP，先全部解压，找到直接包含 `project.json` 的作品文件夹。
+2. 在 Steam 库中右键 Wallpaper Engine，选择“管理 → 浏览本地文件”，打开 `projects\myprojects`。原版生成器的“导入指南”也提供“打开 myprojects 文件夹”按钮。复制整个作品文件夹后，最终路径应为 `wallpaper_engine\projects\myprojects\作品名\project.json`。
 3. 在 Wallpaper Engine 的“已安装”中按照片文件名找到并应用壁纸，可在右侧调整“鼠标视差强度”。只想先看效果时，也可用支持 WebGL 2 的浏览器打开作品中的 `index.html`。
 
 同名输出会自动添加编号。模型推理在制作端本地完成，播放端只需要 Wallpaper Engine。

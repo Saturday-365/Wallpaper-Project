@@ -4,7 +4,7 @@
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
-| 将 JPG、PNG 制作成带鼠标视差的 Wallpaper Engine 壁纸 | [空间壁纸生成器](sharp-wallpaper/README.md)支持拖入照片、按比例裁切、选择画布像素上限，导出项目文件夹或 ZIP。 |
+| 将 JPG、PNG 制作成带鼠标视差的 Wallpaper Engine 壁纸 | [空间壁纸生成器](sharp-wallpaper/README.md)可导出项目文件夹或 ZIP。想直接在大图上移动、缩放裁切框，可试用 [Qt 制作界面](sharp-wallpaper/README.md#qt-制作界面)。 |
 | 按账号和日期下载微博图片，按月打包 | 在 Chrome 或 Edge 安装[微博图片归档助手](tampermonkey/README.md)，从目标账号主页开始扫描。 |
 | 批量修复图片固定区域、按日期整理，或导入微博数据 | 启动 Windows 桌面归档器，在“本地图片整理”中选择图片或月度 ZIP；“微博数据归档”可导入 JSON 或详情 HTML。 |
 
