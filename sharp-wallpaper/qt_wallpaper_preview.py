@@ -1,0 +1,297 @@
+"""在 Qt 工作台中直接预览导出的三维高斯场景。"""
+
+import math
+from pathlib import Path
+import struct
+
+from PySide6.QtCore import QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtOpenGL import (
+    QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject,
+)
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtWidgets import (
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QStackedLayout,
+    QVBoxLayout, QWidget,
+)
+
+from export_wallpaper import APP_DIR
+from preview_scene import load_scene
+
+
+class SceneLoader(QThread):
+    def __init__(self, path, parent):
+        super().__init__(parent)
+        self.path = path
+        self.scene = None
+        self.error = ""
+
+    def run(self):
+        try:
+            self.scene = load_scene(self.path, self.isInterruptionRequested)
+        except Exception as exc:
+            self.error = f"无法读取作品：{exc}"
+
+
+class SceneCanvas(QOpenGLWidget):
+    failed = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        fmt = QSurfaceFormat()
+        fmt.setVersion(3, 3)
+        fmt.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
+        self.setFormat(fmt)
+        self.setMouseTracking(True)
+        self.scene = None
+        self.strength = 50
+        self.mouse = (0., 0.)
+        self.ready = self.uploaded = False
+
+    def initializeGL(self):
+        self.ready = self.uploaded = False
+        self.scaled = None
+        self.gl = self.context().extraFunctions()
+        self.program = QOpenGLShaderProgram(self)
+        for kind, filename in ((QOpenGLShader.ShaderTypeBit.Vertex, "gaussian.vert"),
+                               (QOpenGLShader.ShaderTypeBit.Fragment, "gaussian.frag")):
+            source = (APP_DIR / "web" / filename).read_text("utf-8")
+            if not self.program.addShaderFromSourceCode(kind, "#version 330 core\n" + source):
+                self.failed.emit("无法编译预览着色器，请检查 OpenGL 3.3 显卡驱动。")
+                return
+        if not self.program.link():
+            self.failed.emit("无法初始化预览着色器。")
+            return
+        self.vao = QOpenGLVertexArrayObject(self)
+        self.vertices, self.corners = QOpenGLBuffer(), QOpenGLBuffer()
+        if not all(buf.create() for buf in (self.vao, self.vertices, self.corners)):
+            self.failed.emit("无法创建显卡缓冲区。")
+            return
+        self.vao.bind()
+        self.program.bind()
+        self.vertices.bind()
+        # 每个高斯占 40 字节：位置、协方差和四个归一化颜色分量。
+        for i in range(4):
+            self.program.enableAttributeArray(i)
+            self.program.setAttributeBuffer(i, 0x1401 if i == 3 else 0x1406, i * 12, 4 if i == 3 else 3, 40)
+            self.gl.glVertexAttribDivisor(i, 1)
+        self.corners.bind()
+        corners = struct.pack("<8f", -3, -3, 3, -3, -3, 3, 3, 3)
+        self.corners.allocate(corners, len(corners))
+        self.program.enableAttributeArray(4)
+        self.program.setAttributeBuffer(4, 0x1406, 0, 2)
+        self.uniforms = {name: self.program.uniformLocation(name) for name in ("viewport", "principal", "focal", "eye")}
+        self.vao.release()
+        self.ready = True
+
+    def set_scene(self, scene):
+        self.scene = scene
+        self.uploaded = False
+        self.mouse = (0., 0.)
+        self.set_strength(scene.strength)
+
+    def set_strength(self, value):
+        self.strength = value
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        self.mouse = (2 * pos.x() / max(1, self.width()) - 1, 2 * pos.y() / max(1, self.height()) - 1)
+        self.update()
+
+    def leaveEvent(self, event):
+        self.mouse = (0., 0.)
+        self.update()
+        super().leaveEvent(event)
+
+    def paintGL(self):
+        gl = self.gl
+        gl.glClearColor(.08, .09, .09, 1)
+        gl.glClear(0x4000)
+        if not self.ready or self.scene is None:
+            return
+        self.program.bind()
+        self.vao.bind()
+        if not self.uploaded:
+            self.vertices.bind()
+            points = self.scene.points
+            self.vertices.allocate(points, len(points))
+            if self.vertices.size() != len(points):
+                self.vao.release()
+                self.failed.emit("显存不足，无法载入这个场景。")
+                return
+            self.uploaded = True
+        screen_w = max(1, round(self.width() * self.devicePixelRatioF()))
+        screen_h = max(1, round(self.height() * self.devicePixelRatioF()))
+        camera = self.scene.camera
+        # 先按作品的像素上限渲染，再铺满左侧预览区域，与网页播放器一致。
+        ratio = min(1., math.sqrt(camera["maxPixels"] / (screen_w * screen_h)))
+        w, h = max(1, int(screen_w * ratio)), max(1, int(screen_h * ratio))
+        if ratio < 1:
+            if self.scaled is None or (self.scaled.width(), self.scaled.height()) != (w, h):
+                self.scaled = QOpenGLFramebufferObject(w, h)
+            if not self.scaled.bind():
+                self.vao.release()
+                self.failed.emit("无法创建预览画布，请检查显卡驱动。")
+                return
+            gl.glClear(0x4000)
+        scale = 1.04 * max(w / camera["width"], h / camera["height"])
+        offset = camera["nearDepth"] * self.strength / 100
+        gl.glViewport(0, 0, w, h)
+        gl.glEnable(0x0BE2)  # GL_BLEND
+        gl.glBlendFunc(0x0302, 0x0303)
+        gl.glUniform2f(self.uniforms["viewport"], w, h)
+        gl.glUniform2f(self.uniforms["focal"], scale * camera["fx"], scale * camera["fy"])
+        gl.glUniform2f(self.uniforms["principal"], w / 2 + scale * (camera["cx"] - camera["width"] / 2),
+                       h / 2 + scale * (camera["cy"] - camera["height"] / 2))
+        gl.glUniform2f(self.uniforms["eye"], self.mouse[0] * offset * .026, self.mouse[1] * offset * .018)
+        gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
+        self.vao.release()
+        if ratio < 1:
+            target = self.defaultFramebufferObject()
+            gl.glBindFramebuffer(0x8CA9, target)  # GL_DRAW_FRAMEBUFFER
+            gl.glBlitFramebuffer(0, 0, w, h, 0, 0, screen_w, screen_h, 0x4000, 0x2601)
+            gl.glBindFramebuffer(0x8D40, target)
+
+
+class PreviewPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("root")
+        self.latest = self.loaded = self.job = None
+        self.pending_latest = False
+        self.canvas = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 16, 22, 18)
+        layout.setSpacing(14)
+        heading = QLabel("壁纸预览")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        layout.addLayout(body, 1)
+        self.stack = QStackedLayout()
+        body.addLayout(self.stack, 1)
+        self.empty = QLabel("选择一个已导出的空间壁纸项目")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.setStyleSheet("background:#202a24; color:#e6eee7; border-radius:6px;")
+        self.stack.addWidget(self.empty)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        panel.setFixedWidth(298)
+        body.addWidget(panel)
+        controls = QVBoxLayout(panel)
+        controls.setContentsMargins(16, 18, 16, 18)
+        section = QLabel("选择作品")
+        section.setObjectName("section")
+        controls.addWidget(section)
+        self.file = QPushButton("选择项目文件或 ZIP…")
+        self.folder = QPushButton("选择项目文件夹…")
+        self.last = QPushButton("预览上次导出")
+        self.file.clicked.connect(self.pick_file)
+        self.folder.clicked.connect(self.pick_folder)
+        self.last.clicked.connect(lambda: self.open_project(self.latest))
+        for button in (self.file, self.folder, self.last):
+            controls.addWidget(button)
+        controls.addSpacing(14)
+        section = QLabel("作品参数")
+        section.setObjectName("section")
+        controls.addWidget(section)
+        self.details = QLabel("尚未载入作品")
+        self.details.setTextFormat(Qt.TextFormat.PlainText)
+        self.details.setWordWrap(True)
+        controls.addWidget(self.details)
+        controls.addSpacing(14)
+        self.strength_label = QLabel("鼠标视差强度")
+        controls.addWidget(self.strength_label)
+        self.strength = QSlider(Qt.Orientation.Horizontal)
+        self.strength.setAccessibleName("鼠标视差强度")
+        self.strength.setRange(0, 100)
+        self.strength.setEnabled(False)
+        self.strength.valueChanged.connect(self.adjust_strength)
+        controls.addWidget(self.strength)
+        controls.addStretch()
+        self.status = QLabel("移动预览区域内的鼠标可查看视差效果。")
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.status)
+        self.set_latest(None)
+
+    def set_latest(self, path):
+        if path != self.latest:
+            self.pending_latest = bool(path)
+        self.latest = path
+        self.last.setEnabled(bool(self.job is None and path and path.exists()))
+
+    def pick_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择空间壁纸", "", "空间壁纸 (project.json index.html *.zip)")
+        if path:
+            self.open_project(Path(path))
+
+    def pick_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "选择壁纸项目文件夹")
+        if path:
+            self.open_project(Path(path))
+
+    def open_project(self, path):
+        if self.job is not None or path is None:
+            return
+        self.pending_latest = False
+        self.job = SceneLoader(path, self)
+        self.job.finished.connect(self.finish_load)
+        for button in (self.file, self.folder, self.last):
+            button.setEnabled(False)
+        self.status.setText("正在读取空间场景…")
+        self.job.start()
+
+    def finish_load(self):
+        job = self.job
+        self.job = None
+        self.file.setEnabled(True)
+        self.folder.setEnabled(True)
+        self.set_latest(self.latest)
+        job.deleteLater()
+        if job.scene is None:
+            self.status.setText(job.error)
+            return
+        if self.canvas is None:
+            self.canvas = SceneCanvas()
+            self.canvas.failed.connect(self.display_error, Qt.ConnectionType.QueuedConnection)
+            self.stack.addWidget(self.canvas)
+        self.loaded = job.path
+        scene = job.scene
+        self.canvas.set_scene(scene)
+        self.stack.setCurrentWidget(self.canvas)
+        camera = scene.camera
+        self.details.setText(f"{scene.title}\n\n场景尺寸　{camera['width']} × {camera['height']}\n"
+                             f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}")
+        self.strength.setEnabled(True)
+        self.strength.setValue(scene.strength)
+        self.adjust_strength(scene.strength)
+        self.status.setText(f"当前作品　{self.loaded}")
+        QTimer.singleShot(0, self.check_context)
+
+    def check_context(self):
+        if self.canvas.isVisible() and not self.canvas.isValid():
+            self.display_error("预览需要 OpenGL 3.3，请检查显卡驱动。")
+
+    def display_error(self, message):
+        self.empty.setText(message)
+        self.stack.setCurrentWidget(self.empty)
+        self.strength.setEnabled(False)
+
+    def adjust_strength(self, value):
+        self.strength_label.setText(f"鼠标视差强度　{value}%")
+        if self.canvas:
+            self.canvas.set_strength(value)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.pending_latest and self.latest and self.latest.exists():
+            self.open_project(self.latest)
+
+    def shutdown(self):
+        if self.job is not None:
+            self.job.requestInterruption()
+            self.job.wait()

@@ -1,0 +1,38 @@
+"""覆盖旧版项目读取及不完整场景，测试不依赖图形设备。"""
+
+import base64
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from preview_scene import load_scene
+
+
+class PreviewTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        camera = dict(width=2560, height=1440, fx=2000, fy=2000, cx=1280, cy=720, nearDepth=1.)
+        self.points = bytes(range(40))
+        self.scene = 'loadSharpScene(' + json.dumps(camera) + ',40,[\n"' + base64.b64encode(self.points).decode() + '"\n]);\n'
+        (self.root / "scene.js").write_text(self.scene, encoding="ascii")
+        (self.root / "project.json").write_text('{"title":"山谷","type":"web"}', encoding="utf-8")
+
+    def test_folder_manifest_and_archive(self):
+        package = self.root / "作品.zip"
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in ("project.json", "scene.js"):
+                archive.write(self.root / name, "作品/" + name)
+        for path in (self.root, self.root / "project.json", package):
+            with self.subTest(path=path):
+                scene = load_scene(path)
+                self.assertEqual((scene.title, scene.points, scene.strength), ("山谷", self.points, 50))
+                self.assertEqual(scene.camera["maxPixels"], 1920 * 1080)
+
+    def test_truncated_scene(self):
+        (self.root / "scene.js").write_text(self.scene.splitlines()[0], encoding="ascii")
+        with self.assertRaises(ValueError):
+            load_scene(self.root)

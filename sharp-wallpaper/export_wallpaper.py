@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
 import sys
@@ -128,7 +128,10 @@ def publish(artifact, destination, title, suffix):
     # Windows 同卷 rename 不覆盖已有目标，并发导出也能安全重试。
     number = 1
     while True:
-        name = title if number == 1 else f"{title} ({number})"
+        extra = "" if number == 1 else f" ({number})"
+        # 为扩展名和重名编号预留空间；Windows 按 UTF-16 单元限制文件名长度。
+        budget = 2 * (255 - len(extra + suffix))
+        name = title.encode("utf-16-le")[:budget].decode("utf-16-le", "ignore") + extra
         target = destination / (name + suffix)
         if not target.exists():
             try:
@@ -139,16 +142,27 @@ def publish(artifact, destination, title, suffix):
         number += 1
 
 
-def export(photo, destination, mode, crop=None, quality="1080p"):
+def wallpaper_title(photo, name=None):
+    title = (photo.stem.rstrip(" .") or "空间壁纸") if name is None else name
+    if not title.strip() or title.endswith((" ", ".")) or PureWindowsPath(title).is_reserved():
+        raise ValueError("请输入有效的壁纸名称，避开 Windows 保留名和末尾的空格或句点。")
+    if any(c in '<>:"/\\|?*' or ord(c) < 32 for c in title):
+        raise ValueError('壁纸名称不能含路径、控制字符或 <>:"/\\|?*。')
+    if len(title.encode("utf-16-le")) // 2 > 251:
+        raise ValueError("壁纸名称过长，请缩短后再导出。")
+    return title
+
+
+def export(photo, destination, mode, crop=None, quality="1080p", name=None):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
+    title = wallpaper_title(photo, name)
     node = str(RUNTIME / "python" / "node.exe") if PORTABLE else shutil.which("node")
     if PORTABLE and not Path(node).is_file():
         raise ValueError("便携包缺少 node.exe，请将整个 ZIP 解压后再运行。")
     if not node:
         raise ValueError("找不到 Node.js，请安装后重新打开生成器。")
     destination.mkdir(parents=True, exist_ok=True)
-    title = photo.stem.rstrip(" .") or "空间壁纸"
     # 只在项目完整生成后交付成品，失败时清除本次临时数据。
     with tempfile.TemporaryDirectory(dir=destination, prefix=".sharp-") as temp:
         work = Path(temp)
@@ -193,11 +207,12 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("mode", choices=("folder", "zip"))
     parser.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
+    parser.add_argument("--name", help="作品名称，默认使用照片文件名（不含扩展名）")
     parser.add_argument("--quality", choices=("720p", "1080p", "1440p", "4k", "original"), default="1080p")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     try:
-        result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality)
+        result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality, args.name)
         report("RESULT", result)
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)

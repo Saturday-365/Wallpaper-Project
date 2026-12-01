@@ -170,7 +170,7 @@ class GuidePage(QWidget):
         button.clicked.connect(self.open_projects)
         layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addSpacing(12)
-        step("3　在 Wallpaper Engine 中应用", "打开“已安装”，按照片文件名找到壁纸并应用。若未显示，先核对目录层级，再重新启动 Wallpaper Engine。")
+        step("3　在 Wallpaper Engine 中应用", "打开“已安装”，按壁纸名称找到作品并应用。若未显示，先核对目录层级，再重新启动 Wallpaper Engine。")
         layout.addStretch()
         self.set_export(None)
 

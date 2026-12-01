@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget,
 )
 
-from export_wallpaper import APP_DIR, RUNTIME, USER_DATA
+from export_wallpaper import APP_DIR, RUNTIME, USER_DATA, wallpaper_title
 from qt_crop_view import CropView
 from qt_workspace_pages import GuidePage, ModelPage
+from qt_wallpaper_preview import PreviewPage
 
 
 RATIOS = {"自由裁切": None, "16:9": (16, 9), "16:10": (8, 5), "4:3": (4, 3),
@@ -120,6 +121,8 @@ class Studio(QMainWindow):
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.tabs.addTab(root, "制作壁纸")
+        self.preview = PreviewPage()
+        self.tabs.addTab(self.preview, "壁纸预览")
         self.models = ModelPage()
         self.guide = GuidePage()
         self.tabs.addTab(self.models, "模型管理")
@@ -134,6 +137,13 @@ class Studio(QMainWindow):
         self.choose = QPushButton("选择照片…")
         self.choose.clicked.connect(self.pick_photo)
         header.addWidget(self.choose)
+        self.open_result = QPushButton("打开导出位置")
+        self.open_result.clicked.connect(self.guide.open_export)
+        self.open_result.setEnabled(False)
+        header.addWidget(self.open_result)
+        projects = QPushButton("打开 myprojects")
+        projects.clicked.connect(self.guide.open_projects)
+        header.addWidget(projects)
         layout.addLayout(header)
         body = QHBoxLayout()
         body.setSpacing(16)
@@ -163,7 +173,7 @@ class Studio(QMainWindow):
         body.addWidget(self.panel)
         controls = QVBoxLayout(self.panel)
         controls.setContentsMargins(16, 18, 16, 18)
-        controls.setSpacing(9)
+        controls.setSpacing(7)
         controls.addWidget(label("裁切", "section"))
         row = QHBoxLayout()
         self.ratio = choice_box()
@@ -178,6 +188,14 @@ class Studio(QMainWindow):
         controls.addWidget(self.dimensions)
         controls.addSpacing(10)
         controls.addWidget(label("导出设置", "section"))
+        name_row = QHBoxLayout()
+        name_row.addWidget(QLabel("壁纸名称"))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("默认使用照片名称")
+        self.name.setAccessibleName("壁纸名称")
+        self.name.setEnabled(False)
+        name_row.addWidget(self.name, 1)
+        controls.addLayout(name_row)
         controls.addWidget(QLabel("画布像素上限"))
         self.quality = choice_box()
         self.quality.setAccessibleName("画布像素上限")
@@ -224,10 +242,6 @@ class Studio(QMainWindow):
         self.progress.setTextVisible(False)
         self.progress.hide()
         layout.addWidget(self.progress)
-        self.open_result = QPushButton("打开导出位置")
-        self.open_result.clicked.connect(self.guide.open_export)
-        self.open_result.hide()
-        header.insertWidget(2, self.open_result)
         self.ratio.currentTextChanged.connect(lambda name: self.view.set_ratio(RATIOS[name]))
         self.view.changed.connect(self.update_dimensions)
         self.quality.currentIndexChanged.connect(self.update_dimensions)
@@ -237,7 +251,8 @@ class Studio(QMainWindow):
         last = self.settings.value("lastExport", "", type=str)
         if last and Path(last).is_absolute():
             self.guide.set_export(Path(last))
-            self.open_result.setVisible(Path(last).exists())
+            self.preview.set_latest(Path(last))
+            self.open_result.setEnabled(Path(last).exists())
 
     def pick_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择照片", "", "照片 (*.jpg *.jpeg *.png)")
@@ -251,6 +266,8 @@ class Studio(QMainWindow):
             QMessageBox.warning(self, "无法打开照片", str(exc))
             return
         self.photo = Path(path).resolve()
+        self.name.setText(self.photo.stem.rstrip(" .") or "空间壁纸")
+        self.name.setEnabled(True)
         self.ratio.setCurrentIndex(0)
         for i, unit in enumerate(RATIOS.values()):
             self.ratio.model().item(i).setEnabled(not unit or (unit[0] <= w and unit[1] <= h))
@@ -260,7 +277,6 @@ class Studio(QMainWindow):
         self.generate.setEnabled(True)
         self.ratio.setEnabled(True)
         self.reset.setEnabled(True)
-        self.open_result.hide()
         self.status.setText("照片已就绪")
 
     def reset_crop(self):
@@ -288,6 +304,12 @@ class Studio(QMainWindow):
         self.progress.setVisible(busy)
 
     def export(self):
+        try:
+            title = wallpaper_title(self.photo, self.name.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "壁纸名称", str(exc))
+            self.name.setFocus()
+            return
         folder = Path(self.destination.text().strip())
         if not folder.is_absolute():
             QMessageBox.warning(self, "保存位置", "请选择完整的导出目录。")
@@ -300,7 +322,7 @@ class Studio(QMainWindow):
             return
         python = RUNTIME / ("python/python.exe" if (RUNTIME / "python").is_dir() else "venv/Scripts/python.exe")
         args = ["-B", "-X", "utf8", "-u", str(APP_DIR / "export_wallpaper.py"), str(self.photo),
-                str(folder), self.mode.currentData(), "--quality", self.quality.currentData()]
+                str(folder), self.mode.currentData(), "--quality", self.quality.currentData(), "--name=" + title]
         if self.view.crop != self.view.bounds:
             args.extend(["--crop", *map(str, self.view.crop_pixels())])
         env = QProcessEnvironment.systemEnvironment()
@@ -308,7 +330,6 @@ class Studio(QMainWindow):
         self.process.setProcessEnvironment(env)
         self.errors = bytearray()
         self.result = None
-        self.open_result.hide()
         self.progress.setValue(0)
         self.set_busy(True)
         self.status.setText("0%　正在启动生成程序　正在估算完成时间")
@@ -345,6 +366,7 @@ class Studio(QMainWindow):
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
             self.status.setText(f"100%　已导出　{self.result}")
             self.guide.set_export(self.result)
+            self.preview.set_latest(self.result)
             self.settings.setValue("destination", self.destination.text().strip())
             self.settings.setValue("quality", self.quality.currentData())
             self.settings.setValue("format", self.mode.currentData())
@@ -352,7 +374,7 @@ class Studio(QMainWindow):
             self.settings.sync()
             if self.settings.status() != QSettings.Status.NoError:
                 self.status.setText(f"100%　已导出　{self.result}（用户设置保存失败）")
-            self.open_result.show()
+            self.open_result.setEnabled(True)
         else:
             self.status.setText("生成失败，可调整后重试。")
             QMessageBox.warning(self, "生成失败", self.errors.decode("utf-8", "replace").strip() or "生成进程异常退出。")
@@ -363,6 +385,7 @@ class Studio(QMainWindow):
             event.ignore()
         else:
             self.models.shutdown()
+            self.preview.shutdown()
             super().closeEvent(event)
 
 

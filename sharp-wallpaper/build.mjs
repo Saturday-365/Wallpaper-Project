@@ -107,7 +107,14 @@ async function build(input, output, quality = '1080p') {
         await writeFile(path.join(staging,'scene.js'),
             'loadSharpScene(' + JSON.stringify(camera) + ',' + sorted.length + ',[\n' +
             chunks.map(chunk => JSON.stringify(chunk)).join(',\n') + '\n]);\n');
-        for (const name of ['index.html','viewer.js','project.json'])
+        // 网页与 Qt 预览共用高斯投影着色器；成品仍是可直接打开的离线网页。
+        const [vertex, fragment, viewer] = await Promise.all(
+            ['gaussian.vert', 'gaussian.frag', 'viewer.js'].map(name => readFile(path.join(template, name), 'utf8')));
+        const preamble = '#version 300 es\nprecision highp float;\n';
+        await writeFile(path.join(staging, 'viewer.js'), "'use strict';\n" +
+            'const vertexSource = ' + JSON.stringify(preamble + vertex) + ';\n' +
+            'const fragmentSource = ' + JSON.stringify(preamble + fragment) + ';\n' + viewer);
+        for (const name of ['index.html','project.json'])
             await copyFile(path.join(template,name), path.join(staging,name));
         for (const name of ['viewer.js','scene.js','index.html','project.json'])
             await rename(path.join(staging,name), path.join(output,name));

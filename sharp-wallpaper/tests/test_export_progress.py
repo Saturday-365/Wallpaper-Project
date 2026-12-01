@@ -1,6 +1,7 @@
 """无需模型即可验证两种导出格式的完成时机和时间估算。"""
 
 from datetime import datetime
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -31,7 +32,7 @@ class ExportProgressTest(unittest.TestCase):
         self.assertIn("正在估算", initial[1])
         self.assertEqual(measured, ["25", "25%　估计深度　预计 08:31:00 完成"])
 
-    def run_export(self, mode):
+    def run_export(self, mode, name=None):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         photo = root / "照片.jpg"
         photo.touch()
@@ -41,7 +42,22 @@ class ExportProgressTest(unittest.TestCase):
         with patch.object(exporter, "PORTABLE", False), patch.object(exporter.shutil, "which", return_value="node"), \
                 patch.object(exporter, "reconstruct", reconstruct), patch.object(exporter.subprocess, "run") as build:
             build.return_value.returncode = 0
-            return exporter.export(photo, root / "exports", mode)
+            return exporter.export(photo, root / "exports", mode, name=name)
+
+    def test_custom_title_matches_project_and_output_names(self):
+        title = "春夜 · 山谷"
+        folder = self.run_export("folder", title)
+        self.assertEqual(folder.name, title)
+        self.assertEqual(json.loads((folder / "project.json").read_bytes())["title"], title)
+        package = self.run_export("zip", title)
+        self.assertEqual(package.name, title + ".zip")
+        with zipfile.ZipFile(package) as archive:
+            self.assertEqual(json.loads(archive.read(title + "/project.json"))["title"], title)
+
+    def test_reject_invalid_windows_names_before_export(self):
+        for name in ("", "  ", "..", "../a", "a\\b", "x:y", "COM1.txt", "名称.", "名称 ", "a\nb"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                exporter.wallpaper_title(Path("照片.jpg"), name)
 
     def test_folder_and_zip_finish_after_publish(self):
         for mode in ("folder", "zip"):

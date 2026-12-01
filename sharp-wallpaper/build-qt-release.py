@@ -13,7 +13,7 @@ import tempfile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "1.1.1"
+VERSION = "1.2.1"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -43,9 +43,10 @@ def add_qt(payload):
     dest = site / "PySide6"
     dest.mkdir()
     # Widgets 使用动态 Qt 库和 Windows 平台插件，避免附带 Qt Designer、QML 工具链。
-    for file in [*qt.glob("*.py"), qt / "pyside6.abi3.dll",
-                 *(qt / f"Qt{module}.pyd" for module in ("Core", "Gui", "Widgets")),
-                 *(qt / f"Qt6{module}.dll" for module in ("Core", "Gui", "Widgets"))]:
+    modules = ("Core", "Gui", "Widgets", "OpenGL", "OpenGLWidgets")
+    for file in [*qt.glob("*.py"), qt / "pyside6.abi3.dll", qt / "opengl32sw.dll",
+                 *(qt / f"Qt{module}.pyd" for module in modules),
+                 *(qt / f"Qt6{module}.dll" for module in modules)]:
         shutil.copy2(file, dest)
     copy_tree(qt / "support", dest / "support")
     (dest / "plugins/platforms").mkdir(parents=True)
@@ -66,7 +67,8 @@ def add_qt(payload):
         file = name + ".txt"
         url = f"https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/{file}"
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
-    for name in ("qt_prototype.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py"):
+    for name in ("qt_prototype.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
+                 "qt_wallpaper_preview.py", "preview_scene.py"):
         shutil.copyfile(APP / name, payload / name)
 
 
@@ -93,7 +95,8 @@ def build(version):
                         PACKAGE / "Launcher.cs", attributes], check=True)
         (payload / "使用说明.txt").write_text(
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
-            "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片制作壁纸。\n"
+            "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
+            "在“壁纸预览”中选择项目文件夹或导出的 ZIP，移动鼠标查看视差效果。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
             "Qt、PySide6、Shiboken 使用动态链接；许可文本位于 runtime/licenses，组件版本见包内元数据。\n"
             "上游源码：https://code.qt.io/cgit/qt/qtbase.git/ 和 https://code.qt.io/cgit/pyside/pyside-setup.git/\n"

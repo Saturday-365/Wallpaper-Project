@@ -4,11 +4,11 @@
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
-| 在 Windows x64 上制作壁纸 | 下载 v1.1.1 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/SharpWallpaper-Qt-1.1.1-Windows-x64-Setup.exe)或[便携 ZIP](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/SharpWallpaper-Qt-1.1.1-Windows-x64-Lite.zip)，打开工作台的“模型管理”，首次使用时下载约 2.81 GB 的模型。 |
+| 在 Windows x64 上制作壁纸 | 下载 v1.2.1 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.2.1/SharpWallpaper-Qt-1.2.1-Windows-x64-Setup.exe)或[便携 ZIP](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.2.1/SharpWallpaper-Qt-1.2.1-Windows-x64-Lite.zip)，打开工作台的“模型管理”，首次使用时下载约 2.81 GB 的模型。 |
 | 按账号和日期下载微博图片，按月打包 | 在 Chrome 或 Edge 安装[微博图片归档助手](tampermonkey/README.md)，从目标账号主页开始扫描。 |
 | 批量修复图片固定区域、按日期整理，或导入微博数据 | 启动 Windows 桌面归档器，在“本地图片整理”中选择图片或月度 ZIP；“微博数据归档”可导入 JSON 或详情 HTML。 |
 
-模型就绪后，拖入照片并导出项目文件夹或 ZIP，再按工作台内的“导入指南”应用壁纸。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v1.1.1 更新说明](docs/releases/v1.1.1.md)
+模型就绪后，拖入照片，填写壁纸名称并导出项目文件夹或 ZIP。切换到“壁纸预览”即可查看鼠标视差。要在 Wallpaper Engine 中使用，从制作页右上角点击“打开 myprojects”，将解压好的作品文件夹复制进去。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v1.2.1 更新说明](docs/releases/v1.2.1.md)
 
 ## 本地批量去水印与整理
 

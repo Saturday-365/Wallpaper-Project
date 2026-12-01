@@ -1,13 +1,13 @@
 # Qt 空间壁纸工作台
 
-把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v1.1.1 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v1.1.1)
+把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v1.2.1 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v1.2.1)
 
 ## 安装与升级 Qt 工作台
 
 | 拿到的文件 | 使用方法 |
 | --- | --- |
-| [SharpWallpaper-Qt-1.1.1-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/SharpWallpaper-Qt-1.1.1-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
-| [SharpWallpaper-Qt-1.1.1-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.1.1/SharpWallpaper-Qt-1.1.1-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
+| [SharpWallpaper-Qt-1.2.1-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.2.1/SharpWallpaper-Qt-1.2.1-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
+| [SharpWallpaper-Qt-1.2.1-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.2.1/SharpWallpaper-Qt-1.2.1-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
 
 两种包均自带 Python、Node.js、Qt 和 CPU 推理依赖。打开“模型管理”检查本机模型；若尚未安装，点击“下载模型”，校验完成后即可离线制作。播放端只需 Wallpaper Engine 和导出的作品。
 
@@ -20,9 +20,16 @@
 1. 打开“空间壁纸工作台”（源码版可双击 [start-qt.cmd](start-qt.cmd)），将一张 JPG 或 PNG 拖到左侧画布，或点击“选择照片…”。
 2. 选择“自由裁切”或固定比例，例如 16:9、16:10、4:3。拖动框内可移动选区，拖动四角可调整尺寸；按住 `Shift` 拖动可重新框选。“恢复全图”会清除本次裁切。滚轮和“适应窗口”只调整预览倍率，右侧“选区”显示实际用于导出的原图像素尺寸。
 3. 选择画布像素上限（默认 1080p）。例如，4:3 选区为 1780 × 1335 时，选择“原图像素”会得到 2,376,300 像素的有效上限；实际播放尺寸还取决于窗口和显卡。
-4. 选择项目文件夹或 ZIP，确认保存位置，点击“生成并导出”。首次使用会读取原版生成器记住的目录，若没有记录则使用“图片”目录下的“空间壁纸”。成功后会记住本次目录、画布档位和导出格式。打开“导入指南”可定位上次导出的作品和 Wallpaper Engine 的本地项目目录。ZIP 需先全部解压。
+4. 在“导出设置”中填写“壁纸名称”。选入照片时自动填入文件名（去掉扩展名），可直接修改。作品标题、项目文件夹和 ZIP 都使用此名称，同一导出目录下遇到重名会自动编号。
+5. 选择项目文件夹或 ZIP，确认保存位置，点击“生成并导出”。成功后工作台会记住本次目录、画布档位和导出格式。
 
-导出期间，窗口底部显示当前阶段和完成百分比。开始时显示“正在估算完成时间”，随后按本次处理速度更新预计完成的本地时刻。进度会随已完成的深度估计层和写入压缩包的数据量推进。达到 100% 后，可点击“打开导出位置”查看成品。
+导出期间，窗口底部显示当前阶段和完成百分比。开始时显示“正在估算完成时间”，随后按本次处理速度更新预计完成的本地时刻。进度会随已完成的深度估计层和写入压缩包的数据量推进。制作页右上角的“打开导出位置”在首次成功导出后启用。换一张照片时，仍可通过这个按钮找到上次导出的作品。旁边的“打开 myprojects”可直接定位 Wallpaper Engine 的本地项目目录。
+
+### 壁纸预览
+
+切到“制作壁纸”右侧的“壁纸预览”。导出完成后首次切入会载入刚制作的作品，也可在右侧选择项目文件夹、`project.json`、`index.html` 或导出的 ZIP。ZIP 可直接预览。移动左侧画面中的鼠标可查看视差，右侧显示作品名称、场景尺寸、画布像素上限和高斯点数。拖动“鼠标视差强度”可调整本次预览的效果，设为 0 可查看正视画面。
+
+预览使用作品中已有的三维数据，无需下载 SHARP 模型，支持此工作台早期导出的项目。预览画面需要支持 OpenGL 3.3 的图形环境。
 
 ### 模型和启动问题
 
@@ -40,14 +47,14 @@
 
 例如，2560 × 1440 的照片裁成 2304 × 1296 后，选“原图像素”，在同为 16:9 且物理像素充足的屏幕上可渲染到 2304 × 1296。在 1920 × 1080 的全屏窗口中会渲染到 1920 × 1080。实际画布也受显卡支持的尺寸限制。这个设置控制播放时的渲染清晰度，SHARP 仍以 1536 × 1536 的内部输入尺寸重建场景。
 
-- **ZIP 压缩包**包含一个以照片命名的完整项目文件夹，解压后即可使用。
+- **ZIP 压缩包**包含一个以壁纸名称命名的完整项目文件夹，解压后即可导入 Wallpaper Engine。
 - **Wallpaper Engine 项目文件夹**含入口 `index.html`、三维场景、渲染脚本、封面和 `project.json`。可双击 HTML 离线预览，或将整个文件夹复制到 Wallpaper Engine 的 `projects/myprojects`。
 
 ## 导入 Wallpaper Engine
 
 1. 工作台导出成功后点击“打开导出位置”。如果导出的是 ZIP，先全部解压，找到直接包含 `project.json` 的作品文件夹。
-2. 在“导入指南”中点击“打开 myprojects 文件夹”。若工作台未找到安装目录，可在 Steam 库中右键 Wallpaper Engine，选择“管理 → 浏览本地文件”，在工作台里选中该安装目录。复制整个作品文件夹后，最终路径应为 `wallpaper_engine\projects\myprojects\作品名\project.json`。
-3. 在 Wallpaper Engine 的“已安装”中按照片文件名找到并应用壁纸，可在右侧调整“鼠标视差强度”。只想先看效果时，也可用支持 WebGL 2 的浏览器打开作品中的 `index.html`。
+2. 在“制作壁纸”右上角点击“打开 myprojects”，或使用“导入指南”中的同一入口。若工作台未找到安装目录，可在 Steam 库中右键 Wallpaper Engine，选择“管理 → 浏览本地文件”，在工作台里选中该安装目录。复制整个作品文件夹后，最终路径应为 `wallpaper_engine\projects\myprojects\作品名\project.json`。
+3. 在 Wallpaper Engine 的“已安装”中按壁纸名称找到并应用壁纸，可在右侧调整“鼠标视差强度”。也可用支持 WebGL 2 的浏览器打开作品中的 `index.html`。
 
 同名输出会自动添加编号。模型推理在制作端本地完成，播放端只需要 Wallpaper Engine。
 
@@ -87,14 +94,14 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 .\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/export_wallpaper.py "D:\照片\示例.jpg" "D:\壁纸" folder --crop 128 72 2304 1296 --quality original
 ```
 
-导出格式可选 `folder` 或 `zip`；省略 `--crop` 会使用全图。`--quality` 支持 `720p`、`1080p`（默认）、`1440p`、`4k`、`original`。
+导出格式可选 `folder` 或 `zip`。使用 `--name "我的壁纸"` 可指定作品名称，省略时使用照片名称。省略 `--crop` 会使用全图。`--quality` 支持 `720p`、`1080p`（默认）、`1440p`、`4k`、`original`。
 
 ### 构建 Qt 安装包和便携 ZIP
 
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.1.1
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.2.1
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。
