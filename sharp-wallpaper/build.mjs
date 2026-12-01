@@ -88,9 +88,13 @@ function readScene(bytes) {
     return { camera: { width, height, fx, fy, cx, cy, nearDepth: depth[order[Math.floor(count*0.9)]] }, sorted };
 }
 
-async function build(input, output) {
+async function build(input, output, quality = '1080p') {
     if (!input || !output) throw new Error('用法：node build.mjs <SHARP.ply> <壁纸输出目录>');
     const { camera, sorted } = readScene(await readFile(input));
+    const pixelLimits = { '720p': 1280*720, '1080p': 1920*1080, '1440p': 2560*1440,
+        '4k': 3840*2160, 'original': camera.width*camera.height };
+    if (!Object.hasOwn(pixelLimits, quality)) throw new Error('未知的画布质量设置。');
+    camera.maxPixels = Math.min(camera.width*camera.height, pixelLimits[quality]);
     const template = fileURLToPath(new URL('./web/', import.meta.url));
     await mkdir(output, { recursive: true });
     const staging = await mkdtemp(path.join(output, '.build-'));

@@ -99,12 +99,16 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         const uniforms = Object.fromEntries(['viewport','focal','principal','eye'].map(
             key => [key, gl.getUniformLocation(program, key)]));
+        const maxPixels = Math.min(camera.width*camera.height, camera.maxPixels || 1920*1080);
+        const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
         function draw() {
             frame = 0;
             // 控制像素总量，鼠标静止后停止绘制。
-            const ratio = Math.min(devicePixelRatio, 1, Math.sqrt(2073600/(innerWidth*innerHeight)));
-            const w = Math.max(1, Math.round(innerWidth*ratio)), h = Math.max(1, Math.round(innerHeight*ratio));
+            const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(maxPixels/(innerWidth*innerHeight)),
+                maxViewport[0]/innerWidth, maxViewport[1]/innerHeight);
+            const w = Math.max(1, Math.min(maxPixels, Math.floor(innerWidth*ratio)));
+            const h = Math.max(1, Math.min(Math.floor(maxPixels/w), Math.floor(innerHeight*ratio)));
             if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
             const scale = 1.04*Math.max(w/camera.width, h/camera.height);
             const targetX = mouseX*strength, targetY = mouseY*strength;

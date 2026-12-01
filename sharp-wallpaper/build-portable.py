@@ -71,7 +71,8 @@ def build(include_model=True):
         compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         subprocess.run([str(compiler), "/nologo", "/target:winexe", "/optimize+", "/codepage:65001",
                         "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
-                        f"/out:{exe}", str(APP / "WallpaperGenerator.cs"), str(APP / "ModelPage.cs")], check=True)
+                        f"/out:{exe}", str(APP / "WallpaperGenerator.cs"), str(APP / "ModelPage.cs"),
+                        str(APP / "CropDialog.cs")], check=True)
         archive = stage / output.name
         python = Path("runtime/python")
         site = python / "Lib/site-packages"
@@ -104,7 +105,8 @@ def build(include_model=True):
             package.writestr("使用说明.txt", (
                 "请将整个 ZIP 解压到可写目录，双击“空间壁纸生成器.exe”。\r\n"
                 "如果提示缺少模型，打开“模型管理”，点击“下载模型”。\r\n"
-                "拖入 JPG 或 PNG，选择导出目录和格式，点击“生成并导出”。\r\n"
+                "拖入 JPG 或 PNG，点击“裁切照片…”，可自由框选或选择常用宽高比，再点“应用裁切”。\r\n"
+                "选择导出目录、格式和画布像素上限，点击“生成并导出”。默认 1080p；最高可选裁切后的原图像素。\r\n"
                 "模型用于非商业科学研究，许可见 runtime/source/ml-sharp-main/LICENSE_MODEL。\r\n"
                 "Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research Model License Agreement.\r\n"
             ).encode("utf-8-sig"))

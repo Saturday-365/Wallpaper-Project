@@ -20,7 +20,7 @@ def report(kind, text):
     print(f"{kind}\t{text}", flush=True)
 
 
-def reconstruct(photo, ply, preview):
+def reconstruct(photo, ply, preview, crop=None):
     source = RUNTIME / "source" / "ml-sharp-main" / "src"
     weights = Path(os.environ.get("SHARP_WALLPAPER_MODEL") or RUNTIME / "sharp.pt")
     if not (source / "sharp").is_dir() or not weights.is_file():
@@ -47,6 +47,12 @@ def reconstruct(photo, ply, preview):
             photo = ply.with_name("input.png")
             rgb.save(photo, exif=upright.getexif().tobytes())
     image, _, focal = load_rgb(photo)
+    if crop is not None:
+        # 裁切坐标以转正后的原图为准；焦距以原始像素计，裁切不改变它。
+        x, y, width, height = crop
+        if min(x, y) < 0 or min(width, height) < 1 or x + width > image.shape[1] or y + height > image.shape[0]:
+            raise ValueError("裁切区域超出照片范围，请重新选择照片和区域。")
+        image = image[y:y + height, x:x + width].copy()
     cover = Image.fromarray(image)
     cover.thumbnail((640, 640), Image.Resampling.LANCZOS)
     cover.convert("RGB").save(preview, quality=89)
@@ -81,7 +87,7 @@ def publish(artifact, destination, title, suffix):
         number += 1
 
 
-def export(photo, destination, mode):
+def export(photo, destination, mode, crop=None, quality="1080p"):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
     node = str(RUNTIME / "python" / "node.exe") if PORTABLE else shutil.which("node")
@@ -98,9 +104,9 @@ def export(photo, destination, mode):
         project.mkdir()
         ply = work / "scene.ply"
         report("STAGE", "正在读取照片…")
-        reconstruct(photo, ply, project / "preview.jpg")
+        reconstruct(photo, ply, project / "preview.jpg", crop)
         report("STAGE", "正在生成 Wallpaper Engine 网页壁纸…")
-        built = subprocess.run([node, str(APP_DIR / "build.mjs"), str(ply), str(project)],
+        built = subprocess.run([node, str(APP_DIR / "build.mjs"), str(ply), str(project), quality],
                                capture_output=True, encoding="utf-8", errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if built.returncode:
@@ -124,10 +130,12 @@ if __name__ == "__main__":
     parser.add_argument("photo", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("mode", choices=("folder", "zip"))
+    parser.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
+    parser.add_argument("--quality", choices=("720p", "1080p", "1440p", "4k", "original"), default="1080p")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     try:
-        result = export(args.photo.resolve(), args.destination.resolve(), args.mode)
+        result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality)
         report("RESULT", result)
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)

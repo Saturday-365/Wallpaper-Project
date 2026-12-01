@@ -20,6 +20,13 @@ namespace SharpWallpaper
         readonly Label fileName = new Label();
         readonly TextBox destination = new TextBox();
         readonly ComboBox format = new ComboBox();
+        readonly ComboBox quality = new ComboBox();
+        readonly Button cropButton = new Button();
+        static readonly string[] QualityValues = { "720p", "1080p", "1440p", "4k", "original" };
+        Bitmap sourcePreview;
+        Size sourceSize;
+        Rectangle crop;
+        Size cropAspect;
         readonly Label status = new Label();
         readonly ProgressBar progress = new ProgressBar();
         readonly Button generate = new Button();
@@ -40,13 +47,13 @@ namespace SharpWallpaper
             Text = "空间壁纸生成器";
             Font = new Font("Microsoft YaHei UI", 10);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(640, 535);
-            MinimumSize = new Size(610, 555);
+            ClientSize = new Size(640, 590);
+            MinimumSize = new Size(610, 580);
             StartPosition = FormStartPosition.CenterScreen;
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20),
-                ColumnCount = 1, RowCount = 10 };
-            foreach (float height in new float[] {34, 0, 29, 26, 38, 26, 38, 30, 12, 47})
+                ColumnCount = 1, RowCount = 12 };
+            foreach (float height in new float[] {34, 0, 38, 26, 38, 26, 38, 26, 38, 30, 12, 47})
                 layout.RowStyles.Add(height == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
             var tabs = new TabControl { Dock = DockStyle.Fill };
             var makePage = new TabPage("制作壁纸");
@@ -88,7 +95,24 @@ namespace SharpWallpaper
             fileName.Text = "尚未选择照片";
             fileName.Dock = DockStyle.Fill;
             fileName.AutoEllipsis = true;
-            layout.Controls.Add(fileName, 0, 2);
+            fileName.TextAlign = ContentAlignment.MiddleLeft;
+            fileName.UseMnemonic = false;
+            var photoRow = new Panel { Dock = DockStyle.Fill };
+            cropButton.Text = "裁切照片…";
+            cropButton.Dock = DockStyle.Right;
+            cropButton.Width = 102;
+            cropButton.Enabled = false;
+            cropButton.Click += delegate {
+                using (var dialog = new CropDialog(sourcePreview, sourceSize, crop, cropAspect))
+                    if (dialog.ShowDialog(this) == DialogResult.OK) {
+                        crop = dialog.Selection;
+                        cropAspect = dialog.AspectUnit;
+                        RefreshPhoto();
+                    }
+            };
+            photoRow.Controls.Add(fileName);
+            photoRow.Controls.Add(cropButton);
+            layout.Controls.Add(photoRow, 0, 2);
             layout.Controls.Add(FieldLabel("导出到"), 0, 3);
 
             var folderRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
@@ -115,12 +139,19 @@ namespace SharpWallpaper
             format.Items.AddRange(new object[] { "ZIP 压缩包", "Wallpaper Engine 项目文件夹" });
             format.SelectedIndex = 0;
             layout.Controls.Add(format, 0, 6);
+            layout.Controls.Add(FieldLabel("画布像素上限"), 0, 7);
+            quality.Dock = DockStyle.Fill;
+            quality.DropDownStyle = ComboBoxStyle.DropDownList;
+            quality.Items.AddRange(new object[] { "720p · 约 92 万像素", "1080p · 约 207 万像素",
+                "1440p · 约 369 万像素", "4K · 约 829 万像素", "原图像素（按裁切后的尺寸）" });
+            quality.SelectedIndex = 1;
+            layout.Controls.Add(quality, 0, 8);
             status.Dock = DockStyle.Fill;
             status.AutoEllipsis = true;
             status.TextAlign = ContentAlignment.MiddleLeft;
-            layout.Controls.Add(status, 0, 7);
+            layout.Controls.Add(status, 0, 9);
             progress.Dock = DockStyle.Fill;
-            layout.Controls.Add(progress, 0, 8);
+            layout.Controls.Add(progress, 0, 10);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
             generate.Text = "生成并导出";
             open.Text = "打开导出位置";
@@ -132,7 +163,11 @@ namespace SharpWallpaper
             generate.Enabled = open.Enabled = false;
             generate.Click += async delegate { await GenerateAsync(); };
             open.Click += delegate { ShowExportLocation(); };
-            layout.Controls.Add(actions, 0, 9);
+            layout.Controls.Add(actions, 0, 11);
+            FormClosed += delegate {
+                if (sourcePreview != null) sourcePreview.Dispose();
+                if (photoPreview.Image != null) photoPreview.Image.Dispose();
+            };
             FormClosing += delegate(object sender, FormClosingEventArgs e) {
                 if (!busy || e.CloseReason != CloseReason.UserClosing) return;
                 e.Cancel = true;
@@ -276,20 +311,36 @@ namespace SharpWallpaper
                         int value = source.GetPropertyItem(orientationTag).Value[0];
                         if (value >= 1 && value <= 8) source.RotateFlip(rotations[value - 1]);
                     }
-                    double scale = Math.Min(1.0, 720.0 / Math.Max(source.Width, source.Height));
+                    double scale = Math.Min(1.0, 1440.0 / Math.Max(source.Width, source.Height));
                     var thumb = new Bitmap(source, new Size(Math.Max(1, (int)(source.Width*scale)),
                         Math.Max(1, (int)(source.Height*scale))));
-                    var previous = photoPreview.Image;
-                    photoPreview.Image = thumb;
-                    if (previous != null) previous.Dispose();
+                    if (sourcePreview != null) sourcePreview.Dispose();
+                    sourcePreview = thumb;
+                    sourceSize = source.Size;
+                    crop = new Rectangle(Point.Empty, sourceSize);
+                    cropAspect = Size.Empty;
                 }
                 photo = file;
-                fileName.Text = Path.GetFileName(file);
+                RefreshPhoto();
                 prompt.Visible = false;
-                generate.Enabled = true;
+                cropButton.Enabled = generate.Enabled = true;
                 status.Text = "";
             }
             catch (Exception ex) { MessageBox.Show(this, "无法读取照片。\n" + ex.Message, Text); }
+        }
+
+        void RefreshPhoto()
+        {
+            double scale = Math.Min(1.0, 720.0 / Math.Max(crop.Width, crop.Height));
+            var preview = new Bitmap(Math.Max(1, (int)(crop.Width*scale)), Math.Max(1, (int)(crop.Height*scale)));
+            float sx = (float)sourcePreview.Width/sourceSize.Width, sy = (float)sourcePreview.Height/sourceSize.Height;
+            using (var g = Graphics.FromImage(preview))
+                g.DrawImage(sourcePreview, new Rectangle(Point.Empty, preview.Size),
+                    new RectangleF(crop.X*sx, crop.Y*sy, crop.Width*sx, crop.Height*sy), GraphicsUnit.Pixel);
+            var previous = photoPreview.Image;
+            photoPreview.Image = preview;
+            if (previous != null) previous.Dispose();
+            fileName.Text = String.Format("{0}　{1} × {2}", Path.GetFileName(photo), crop.Width, crop.Height);
         }
 
         // Windows 路径不能含引号；结束引号前的反斜杠必须加倍。
@@ -298,13 +349,13 @@ namespace SharpWallpaper
             return "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
         }
 
-        string RunExport(string input, string folder, string mode, IProgress<string> updates)
+        string RunExport(string input, string folder, string mode, string options, IProgress<string> updates)
         {
             string python = Path.Combine(runtime, "python", "python.exe");
             if (!File.Exists(python)) python = Path.Combine(runtime, "venv", "Scripts", "python.exe");
             if (!File.Exists(python)) throw new FileNotFoundException("未找到本机 SHARP 推理环境：" + python);
             var info = new ProcessStartInfo(python, "-X utf8 " + Quote(Path.Combine(app, "export_wallpaper.py")) + " "
-                + Quote(input) + " " + Quote(folder) + " " + mode) {
+                + Quote(input) + " " + Quote(folder) + " " + mode + options) {
                 WorkingDirectory = app, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -343,7 +394,12 @@ namespace SharpWallpaper
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); return; }
             string input = photo, mode = format.SelectedIndex == 0 ? "zip" : "folder";
+            string options = " --quality " + QualityValues[quality.SelectedIndex];
+            if (crop != new Rectangle(Point.Empty, sourceSize))
+                options += String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    " --crop {0} {1} {2} {3}", crop.X, crop.Y, crop.Width, crop.Height);
             busy = true;
+            quality.Enabled = cropButton.Enabled = false;
             drop.Enabled = destination.Enabled = format.Enabled = browseFolder.Enabled = generate.Enabled = open.Enabled = false;
             progress.Value = 0;
             progress.Style = ProgressBarStyle.Marquee;
@@ -351,7 +407,7 @@ namespace SharpWallpaper
             var updates = new Progress<string>(message => { if (busy) status.Text = message; });
             try
             {
-                lastResult = await Task.Run(() => RunExport(input, folder, mode, updates));
+                lastResult = await Task.Run(() => RunExport(input, folder, mode, options, updates));
                 RefreshGuideLocation();
                 status.Text = "已导出：" + Path.GetFileName(lastResult);
                 try { File.WriteAllText(preference, folder); }
@@ -369,6 +425,7 @@ namespace SharpWallpaper
             finally
             {
                 busy = false;
+                quality.Enabled = cropButton.Enabled = true;
                 progress.Style = ProgressBarStyle.Blocks;
                 drop.Enabled = destination.Enabled = format.Enabled = browseFolder.Enabled = generate.Enabled = true;
                 open.Enabled = lastResult != null;
