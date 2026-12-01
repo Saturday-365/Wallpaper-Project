@@ -14,6 +14,7 @@ namespace SharpWallpaper
         readonly string app = Path.GetDirectoryName(typeof(GeneratorForm).Assembly.Location);
         readonly string runtime;
         readonly string preference;
+        readonly ModelPage modelPage;
         readonly PictureBox photoPreview = new PictureBox();
         readonly Label prompt = new Label();
         readonly Label fileName = new Label();
@@ -31,7 +32,10 @@ namespace SharpWallpaper
 
         public GeneratorForm()
         {
-            runtime = Path.GetFullPath(Path.Combine(app, "..", "output", "sharp-runtime"));
+            // 便携版随程序携带运行库，源码版使用项目中已配置的环境。
+            var bundled = Path.Combine(app, "runtime");
+            bool portable = Directory.Exists(bundled);
+            runtime = portable ? bundled : Path.GetFullPath(Path.Combine(app, "..", "output", "sharp-runtime"));
             preference = Path.Combine(runtime, "export-directory.txt");
             Text = "空间壁纸生成器";
             Font = new Font("Microsoft YaHei UI", 10);
@@ -51,6 +55,12 @@ namespace SharpWallpaper
             BuildImportGuide(guidePage);
             tabs.TabPages.Add(makePage);
             tabs.TabPages.Add(guidePage);
+            modelPage = new ModelPage(runtime);
+            tabs.TabPages.Add(modelPage);
+            Shown += async delegate {
+                if (!modelPage.HasCandidate) tabs.SelectedTab = modelPage;
+                await modelPage.CheckLocalAsync();
+            };
             tabs.SelectedIndexChanged += delegate { if (tabs.SelectedTab == guidePage) RefreshGuideLocation(); };
             Controls.Add(tabs);
             layout.Controls.Add(new Label { Text = "空间壁纸生成器", Dock = DockStyle.Fill,
@@ -85,7 +95,8 @@ namespace SharpWallpaper
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 98));
             destination.Dock = DockStyle.Fill;
-            destination.Text = Path.GetFullPath(Path.Combine(app, "..", "output", "导出的壁纸"));
+            destination.Text = portable ? Path.Combine(app, "导出的壁纸")
+                : Path.GetFullPath(Path.Combine(app, "..", "output", "导出的壁纸"));
             try { if (File.Exists(preference)) destination.Text = File.ReadAllText(preference); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -289,15 +300,17 @@ namespace SharpWallpaper
 
         string RunExport(string input, string folder, string mode, IProgress<string> updates)
         {
-            string python = Path.Combine(runtime, "venv", "Scripts", "python.exe");
+            string python = Path.Combine(runtime, "python", "python.exe");
+            if (!File.Exists(python)) python = Path.Combine(runtime, "venv", "Scripts", "python.exe");
             if (!File.Exists(python)) throw new FileNotFoundException("未找到本机 SHARP 推理环境：" + python);
-            var info = new ProcessStartInfo(python, Quote(Path.Combine(app, "export_wallpaper.py")) + " "
+            var info = new ProcessStartInfo(python, "-X utf8 " + Quote(Path.Combine(app, "export_wallpaper.py")) + " "
                 + Quote(input) + " " + Quote(folder) + " " + mode) {
                 WorkingDirectory = app, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            info.EnvironmentVariables["SHARP_WALLPAPER_MODEL"] = modelPage.ModelPath;
             using (var child = Process.Start(info))
             {
                 var errors = child.StandardError.ReadToEndAsync();
@@ -318,6 +331,10 @@ namespace SharpWallpaper
         async Task GenerateAsync()
         {
             if (busy || photo == null) return;
+            if (modelPage.ModelPath == null) {
+                ((TabControl)modelPage.Parent).SelectedTab = modelPage;
+                return;
+            }
             string folder;
             try {
                 string raw = destination.Text.Trim();

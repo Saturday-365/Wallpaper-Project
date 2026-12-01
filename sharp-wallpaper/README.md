@@ -1,5 +1,15 @@
 # SHARP 空间照片壁纸试验
 
+## 换电脑使用（Windows x64 便携包）
+
+**按需下载版**：将 `SharpWallpaper-Windows-x64-Lite.zip` 解压到可写目录并运行生成器。首次打开会显示“模型管理”，点击“下载模型”即可从苹果官方下载约 2.81 GB 的权重。下载支持取消和续传，SHA-256 校验成功后即可切到“制作壁纸”。下载的模型保存在 `%LOCALAPPDATA%\SharpWallpaper\models`，同一 Windows 用户可在更换软件目录或升级后继续使用。带模型的便携包也可直接识别包内权重。
+
+将打包机 `dist` 目录里的 `SharpWallpaper-Windows-x64.zip` 复制到另一台 64 位 Windows 电脑。在资源管理器中选择“全部解压缩”，解压到可写的短路径（例如 `D:\SharpWallpaper`）。双击解压目录里的 **空间壁纸生成器.exe**，即可拖入照片、选择目录并导出。包内已包含 Python、Node.js、SHARP 模型及推理依赖，制作过程可离线运行。将成品用作桌面壁纸时，在播放电脑上安装 Wallpaper Engine。
+
+如需重新制作便携包，从已配置好 SHARP 的打包机上执行 `.\output\sharp-runtime\venv\Scripts\python.exe .\sharp-wallpaper\build-portable.py`。脚本使用当前模型和依赖，并缓存匹配版本的官方嵌入式 Python 与 Node.js 许可文件。
+
+为上述打包命令追加 `--without-model` 即可生成按需下载版。
+
 ## Windows 拖放生成器
 
 双击本目录的 `WallpaperGenerator.exe`。把一张 JPG 或 PNG 拖进预览框，选择导出目录和格式，然后点击“生成并导出”。生成期间可以查看当前阶段，完成后点“打开导出位置”即可选中成品。下次启动会记住上次成功使用的目录。

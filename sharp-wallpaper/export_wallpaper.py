@@ -12,7 +12,8 @@ import tempfile
 import zipfile
 
 APP_DIR = Path(__file__).resolve().parent
-RUNTIME = APP_DIR.parent / "output" / "sharp-runtime"
+PORTABLE = (APP_DIR / "runtime").is_dir()
+RUNTIME = APP_DIR / "runtime" if PORTABLE else APP_DIR.parent / "output" / "sharp-runtime"
 
 
 def report(kind, text):
@@ -21,7 +22,7 @@ def report(kind, text):
 
 def reconstruct(photo, ply, preview):
     source = RUNTIME / "source" / "ml-sharp-main" / "src"
-    weights = RUNTIME / "sharp.pt"
+    weights = Path(os.environ.get("SHARP_WALLPAPER_MODEL") or RUNTIME / "sharp.pt")
     if not (source / "sharp").is_dir() or not weights.is_file():
         raise ValueError(f"请检查本机 SHARP 源码和模型目录：{RUNTIME}")
     sys.path.insert(0, str(source))
@@ -83,7 +84,9 @@ def publish(artifact, destination, title, suffix):
 def export(photo, destination, mode):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
-    node = shutil.which("node")
+    node = str(RUNTIME / "python" / "node.exe") if PORTABLE else shutil.which("node")
+    if PORTABLE and not Path(node).is_file():
+        raise ValueError("便携包缺少 node.exe，请将整个 ZIP 解压后再运行。")
     if not node:
         raise ValueError("找不到 Node.js，请安装后重新打开生成器。")
     destination.mkdir(parents=True, exist_ok=True)
