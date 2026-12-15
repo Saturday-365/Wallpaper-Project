@@ -4,6 +4,8 @@ layout(location=2) in vec3 covB;
 layout(location=3) in vec4 color;
 layout(location=4) in vec2 corner;
 uniform vec2 viewport, focal, principal, eye;
+uniform vec2 sampleStep;
+uniform float smoothing;
 out vec2 delta;
 flat out vec4 tint;
 void main() {
@@ -16,6 +18,21 @@ void main() {
     float a = dot(jx, covariance*jx) + 0.3;
     float b = dot(jy, covariance*jx);
     float c = dot(jy, covariance*jy) + 0.3;
+    float opacityScale = 1.;
+    if (smoothing > 0.) {
+        // 用相邻采样点的屏幕间距衡量椭圆大小。只扩展小点，保留大椭圆的轮廓。
+        float area = sqrt(max(0., (a-.3)*(c-.3)-b*b));
+        float relativeArea = area / max(sampleStep.x*sampleStep.y, .0001);
+        float weight = 1. - smoothstep(.05, .15, relativeArea);
+        vec2 sigma = min(sampleStep, vec2(6.)) * (.5*smoothing*weight);
+        // 按扩展前后的面积比补偿不透明度，减少重叠导致的亮度变化。
+        float det = max(a*c-b*b, .0001);
+        vec2 variance = sigma*sigma;
+        float growth = a*variance.y + c*variance.x + variance.x*variance.y;
+        opacityScale = sqrt(det / (det + growth));
+        a += variance.x;
+        c += variance.y;
+    }
     // Cholesky 分解把单位圆映射成椭圆，无需特征向量。
     float l00 = sqrt(max(a, 0.3));
     float l10 = b / l00;
@@ -24,4 +41,5 @@ void main() {
     vec2 pixel = projected + vec2(l00*delta.x, l10*delta.x+l11*delta.y);
     gl_Position = vec4((2.*pixel/viewport-1.) * vec2(1.,-1.), 0., 1.);
     tint = color;
+    tint.a *= opacityScale;
 }

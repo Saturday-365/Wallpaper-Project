@@ -67,6 +67,7 @@ class SceneCanvas(QOpenGLWidget):
         self.setMouseTracking(True)
         self.scene = None
         self.strength = 50
+        self.smoothing = 0
         self.mouse = (0., 0.)
         self.ready = self.uploaded = False
 
@@ -102,7 +103,8 @@ class SceneCanvas(QOpenGLWidget):
         self.corners.allocate(corners, len(corners))
         self.program.enableAttributeArray(4)
         self.program.setAttributeBuffer(4, 0x1406, 0, 2)
-        self.uniforms = {name: self.program.uniformLocation(name) for name in ("viewport", "principal", "focal", "eye")}
+        self.uniforms = {name: self.program.uniformLocation(name)
+                         for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing")}
         self.vao.release()
         self.ready = True
 
@@ -110,6 +112,7 @@ class SceneCanvas(QOpenGLWidget):
         self.scene = scene
         self.uploaded = False
         self.mouse = (0., 0.)
+        self.smoothing = scene.smoothing
         self.set_strength(scene.strength)
 
     def set_strength(self, value):
@@ -161,8 +164,12 @@ class SceneCanvas(QOpenGLWidget):
         offset = camera["nearDepth"] * self.strength / 100
         gl.glViewport(0, 0, w, h)
         gl.glEnable(0x0BE2)  # GL_BLEND
-        gl.glBlendFunc(0x0302, 0x0303)
+        # 背景保持不透明，避免 Qt 再次按半透明窗口合成高斯点。
+        gl.glBlendFuncSeparate(0x0302, 0x0303, 1, 0x0303)
         gl.glUniform2f(self.uniforms["viewport"], w, h)
+        # 与网页播放器保持一致，使用 SHARP 每层 768 × 768 的采样间距。
+        gl.glUniform2f(self.uniforms["sampleStep"], scale * camera["width"] / 768, scale * camera["height"] / 768)
+        gl.glUniform1f(self.uniforms["smoothing"], self.smoothing / 100)
         gl.glUniform2f(self.uniforms["focal"], scale * camera["fx"], scale * camera["fy"])
         gl.glUniform2f(self.uniforms["principal"], w / 2 + scale * (camera["cx"] - camera["width"] / 2),
                        h / 2 + scale * (camera["cy"] - camera["height"] / 2))
@@ -242,9 +249,17 @@ class PreviewPage(QWidget):
         self.strength = QSlider(Qt.Orientation.Horizontal)
         self.strength.setAccessibleName("鼠标视差强度")
         self.strength.setRange(0, 100)
-        self.strength.setEnabled(False)
         self.strength.valueChanged.connect(self.adjust_strength)
         controls.addWidget(self.strength)
+        self.smoothing_label = QLabel("颗粒抑制")
+        controls.addWidget(self.smoothing_label)
+        self.smoothing = QSlider(Qt.Orientation.Horizontal)
+        self.smoothing.setAccessibleName("颗粒抑制")
+        self.smoothing.setToolTip("0 保持原有颗粒。数值越高，画面越柔和。仅影响本次预览。")
+        self.smoothing.setRange(0, 100)
+        self.set_motion_controls(False)
+        self.smoothing.valueChanged.connect(self.adjust_smoothing)
+        controls.addWidget(self.smoothing)
         controls.addStretch()
         self.status = QLabel("移动预览区域内的鼠标可查看视差效果。")
         self.status.setWordWrap(True)
@@ -305,9 +320,11 @@ class PreviewPage(QWidget):
         camera = scene.camera
         self.details.setText(f"{scene.title}\n\n场景尺寸　{camera['width']} × {camera['height']}\n"
                              f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}")
-        self.strength.setEnabled(True)
+        self.set_motion_controls(True)
         self.strength.setValue(scene.strength)
         self.adjust_strength(scene.strength)
+        self.smoothing.setValue(scene.smoothing)
+        self.adjust_smoothing(scene.smoothing)
         self.status.setText(f"当前作品　{self.loaded}")
         QTimer.singleShot(0, self.check_context)
 
@@ -320,12 +337,21 @@ class PreviewPage(QWidget):
         self.motion.setEnabled(False)
         if not self.static.isChecked():
             self.stack.setCurrentWidget(self.empty)
-            self.strength.setEnabled(False)
+            self.set_motion_controls(False)
 
     def switch_mode(self, still):
         self.stack.setCurrentWidget(self.photo if still else self.canvas)
-        self.strength.setEnabled(not still)
-        self.strength_label.setEnabled(not still)
+        self.set_motion_controls(not still)
+
+    def set_motion_controls(self, enabled):
+        for widget in (self.strength_label, self.strength, self.smoothing_label, self.smoothing):
+            widget.setEnabled(enabled)
+
+    def adjust_smoothing(self, value):
+        self.smoothing_label.setText(f"颗粒抑制　{value}%")
+        if self.canvas:
+            self.canvas.smoothing = value
+            self.canvas.update()
 
     def adjust_strength(self, value):
         self.strength_label.setText(f"鼠标视差强度　{value}%")

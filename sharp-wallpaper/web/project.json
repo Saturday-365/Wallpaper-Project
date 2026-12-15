@@ -4,7 +4,8 @@
   "file": "index.html",
   "general": {
     "properties": {
-      "parallax": { "type": "slider", "text": "鼠标视差强度", "value": 50, "min": 0, "max": 100, "order": 0 }
+      "parallax": { "type": "slider", "text": "鼠标视差强度", "value": 50, "min": 0, "max": 100, "order": 0 },
+      "smoothing": { "type": "slider", "text": "颗粒抑制", "value": 60, "min": 0, "max": 100, "order": 1 }
     }
   }
 }

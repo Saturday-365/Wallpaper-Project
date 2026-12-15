@@ -31,6 +31,16 @@ class PreviewTest(unittest.TestCase):
                 scene = load_scene(path)
                 self.assertEqual((scene.title, scene.points, scene.strength), ("山谷", self.points, 50))
                 self.assertEqual(scene.camera["maxPixels"], 1920 * 1080)
+                self.assertEqual(scene.smoothing, 0)
+
+    def test_smoothing_is_independent_of_motion(self):
+        for value, expected in [(60, 60), (0, 0), (135, 100), (-5, 0), (None, 0)]:
+            with self.subTest(value=value):
+                properties = {"parallax": {"value": 0}, "smoothing": {"value": value}}
+                project = {"type": "web", "general": {"properties": properties}}
+                (self.root / "project.json").write_text(json.dumps(project), encoding="utf8")
+                scene = load_scene(self.root)
+                self.assertEqual((scene.strength, scene.smoothing), (0, expected))
 
     def test_truncated_scene(self):
         (self.root / "scene.js").write_text(self.scene.splitlines()[0], encoding="ascii")

@@ -193,7 +193,8 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None):
             "type": "combo", "text": "显示模式", "value": "parallax", "order": 0,
             "options": [{"label": "视差动画", "value": "parallax"}, {"label": "静态原图", "value": "static"}],
         }
-        properties["parallax"].update(order=1, condition="displaymode.value === 'parallax'")
+        for order, key in enumerate(("parallax", "smoothing"), 1):
+            properties[key].update(order=order, condition="displaymode.value === 'parallax'")
         config.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         artifact, suffix = project, ""
         if mode == "zip":

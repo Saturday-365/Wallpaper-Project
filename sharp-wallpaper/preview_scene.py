@@ -16,6 +16,7 @@ class Scene:
     strength: int
     points: bytes
     original: bytes = b""
+    smoothing: int = 0
 
 
 def read_original(source, size):
@@ -67,8 +68,18 @@ def read_scene(manifest, stream, fallback, cancelled):
         raise InterruptedError
     if len(data) != length:
         raise ValueError("场景数据不完整。")
-    strength = project.get("general", {}).get("properties", {}).get("parallax", {}).get("value", 50)
-    return Scene(str(project.get("title") or fallback), camera, max(0, min(100, int(strength))), bytes(data))
+    properties = project.get("general", {}).get("properties", {})
+
+    def slider(key, default):
+        item = properties.get(key)
+        try:
+            return max(0, min(100, int(item["value"])))
+        except (TypeError, KeyError, ValueError, OverflowError):
+            return default
+
+    # 旧作品初次预览保持原有覆盖范围，也可在工作台临时试调。
+    return Scene(str(project.get("title") or fallback), camera, slider("parallax", 50),
+                 bytes(data), smoothing=slider("smoothing", 0))
 
 
 def load_scene(path, cancelled=lambda: False):

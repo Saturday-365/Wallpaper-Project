@@ -5,6 +5,7 @@ const canvas = document.querySelector('canvas');
 const original = document.querySelector('img');
 const statusText = document.querySelector('output');
 let strength = 0.5;
+let smoothing = 0.6;
 let refresh = () => {};
 let sceneStatus = statusText.textContent;
 let still = false;
@@ -37,6 +38,11 @@ window.wallpaperPropertyListener = {
         if (properties.displaymode) setDisplayMode(properties.displaymode.value === 'static');
         if (properties.parallax) {
             strength = Math.max(0, Math.min(1, Number(properties.parallax.value)/100));
+            refresh();
+        }
+        if (properties.smoothing) {
+            const value = Number(properties.smoothing.value);
+            if (Number.isFinite(value)) smoothing = Math.max(0, Math.min(1, value/100));
             refresh();
         }
     }
@@ -86,7 +92,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 0, 0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        const uniforms = Object.fromEntries(['viewport','focal','principal','eye'].map(
+        const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing'].map(
             key => [key, gl.getUniformLocation(program, key)]));
         const maxPixels = Math.min(camera.width*camera.height, camera.maxPixels || 1920*1080);
         const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
@@ -111,6 +117,9 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.viewport(0, 0, w, h);
             gl.clear(gl.COLOR_BUFFER_BIT);
             gl.uniform2f(uniforms.viewport, w, h);
+            // SHARP 将 1536 × 1536 输入按步长 2 采样。用完整投影尺寸，兼容居中裁切。
+            gl.uniform2f(uniforms.sampleStep, scale*camera.width/768, scale*camera.height/768);
+            gl.uniform1f(uniforms.smoothing, smoothing);
             gl.uniform2f(uniforms.focal, scale*camera.fx, scale*camera.fy);
             gl.uniform2f(uniforms.principal, w/2+scale*(camera.cx-camera.width/2), h/2+scale*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, eyeX*camera.nearDepth*0.026, eyeY*camera.nearDepth*0.018);

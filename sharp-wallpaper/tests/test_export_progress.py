@@ -60,6 +60,11 @@ class ExportProgressTest(unittest.TestCase):
             properties = manifest["general"]["properties"]
             self.assertEqual(properties["displaymode"]["value"], "parallax")
             self.assertEqual([o["value"] for o in properties["displaymode"]["options"]], ["parallax", "static"])
+            smoothing = properties["smoothing"]
+            self.assertEqual((smoothing["type"], smoothing["min"], smoothing["value"], smoothing["max"]),
+                             ("slider", 0, 60, 100))
+            self.assertEqual(smoothing["condition"], "displaymode.value === 'parallax'")
+            self.assertEqual([properties[k]["order"] for k in ("displaymode", "parallax", "smoothing")], [0, 1, 2])
             self.assertEqual(archive.read(title + "/original.png"), b"full image")
 
     def test_suffix_uses_selected_photo_and_validates_combined_length(self):
