@@ -6,6 +6,7 @@ const original = document.querySelector('img');
 const statusText = document.querySelector('output');
 let strength = 0.5;
 let smoothing = 0.6;
+let detail = 0.8;
 let refresh = () => {};
 let sceneStatus = statusText.textContent;
 let still = false;
@@ -43,6 +44,11 @@ window.wallpaperPropertyListener = {
         if (properties.smoothing) {
             const value = Number(properties.smoothing.value);
             if (Number.isFinite(value)) smoothing = Math.max(0, Math.min(1, value/100));
+            refresh();
+        }
+        if (properties.detail) {
+            const value = Number(properties.detail.value);
+            if (Number.isFinite(value)) detail = Math.max(0, Math.min(1, value/100));
             refresh();
         }
     }
@@ -138,11 +144,30 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 0, 0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing'].map(
+        const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail'].map(
             key => [key, gl.getUniformLocation(program, key)]));
         const maxPixels = Math.min(camera.width*camera.height, camera.maxPixels || 1920*1080);
         const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
         const blendTarget = createBlendTarget(gl);
+        let textured = false;
+        if (window.sharpTexture) {
+            const image = new Image();
+            image.onload = () => {
+                if (Math.max(image.width, image.height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return;
+                const texture = gl.createTexture();
+                if (!texture) return;
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+                gl.generateMipmap(gl.TEXTURE_2D);
+                textured = gl.getError() === gl.NO_ERROR;
+                if (!textured) gl.deleteTexture(texture);
+                refresh();
+            };
+            image.src = window.sharpTexture;
+        }
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
         function draw() {
             frame = 0;
@@ -168,6 +193,7 @@ function loadSharpScene(camera, byteLength, chunks) {
             // SHARP 将 1536 × 1536 输入按步长 2 采样。用完整投影尺寸，兼容居中裁切。
             gl.uniform2f(uniforms.sampleStep, scale*camera.width/768, scale*camera.height/768);
             gl.uniform1f(uniforms.smoothing, smoothing);
+            gl.uniform1f(uniforms.detail, textured ? detail : 0);
             gl.uniform2f(uniforms.focal, scale*camera.fx, scale*camera.fy);
             gl.uniform2f(uniforms.principal, w/2+scale*(camera.cx-camera.width/2), h/2+scale*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, eyeX*camera.nearDepth*0.026, eyeY*camera.nearDepth*0.018);

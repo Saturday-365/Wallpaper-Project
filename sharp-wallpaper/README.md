@@ -37,6 +37,10 @@ v1.3.2 支持固定后缀和双模式播放，工作台、快捷方式和安装�
 
 从 1.3.4 起，开启颗粒抑制时，工作台和新版壁纸会在支持的设备上使用半精度浮点缓冲，减少颜色逐层叠加时的取整误差。画布超过 4K 像素总量或缓冲不可用时自动回退。关闭颗粒抑制可恢复普通混合并节省显存。
 
+从 1.4.0 起，新作品默认融合 80% 的原图纹理。每个高斯点按自身深度从源照片取色，移动时对颜色不一致的部分降低融合比例。如果头发轮廓出现重影，可先降低“鼠标视差强度”，再降低“原图纹理”。将“原图纹理”和“颗粒抑制”都设为 0 可以对照旧版。预览旧作品时，包含原图的项目也可以临时试调纹理。
+
+工作台直接从静态照片生成预览纹理。网页通过 `texture.js` 加载最长边 4096 像素的 JPEG 纹理，无需联网。两者可能有轻微的采样和压缩差异。静态原图仍保留裁切后的完整分辨率。复制作品时请保留所有文件，包括照片和纹理。
+
 ### 模型和启动问题
 
 打开 Qt 的“模型管理”即可从苹果下载约 2.81 GB 的模型。点击“暂停下载”或关闭窗口会保留已写入的部分，下次可继续。下载完成后会校验文件大小和 SHA-256，通过后切回“制作壁纸”即可导出。
@@ -93,6 +97,7 @@ git clone --depth 1 https://github.com/apple/ml-sharp.git "$runtime/source/ml-sh
 
 ```powershell
 .\output\sharp-qt-env\Scripts\python.exe -m unittest discover -s sharp-wallpaper/tests -v
+node --test sharp-wallpaper/tests/viewer.test.cjs
 ```
 
 ### 命令行导出照片
@@ -111,7 +116,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.3.4
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.4.0
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。

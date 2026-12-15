@@ -7,6 +7,8 @@ uniform vec2 viewport, focal, principal, eye;
 uniform vec2 sampleStep;
 uniform float smoothing;
 out vec2 delta;
+out vec2 photoUV;
+flat out float shift;
 flat out vec4 tint;
 void main() {
     vec3 p = center - vec3(eye, 0.);
@@ -39,6 +41,12 @@ void main() {
     float l11 = sqrt(max(c-l10*l10, 0.01));
     delta = corner;
     vec2 pixel = projected + vec2(l00*delta.x, l10*delta.x+l11*delta.y);
+
+    // 按点的深度反投影到原图，前后景分别移动。
+    vec2 move = focal * eye / p.z;
+    vec2 fullSize = sampleStep*768.;
+    photoUV = (pixel+move-viewport*.5)/fullSize+.5;
+    shift = length(move/fullSize);
     gl_Position = vec4((2.*pixel/viewport-1.) * vec2(1.,-1.), 0., 1.);
     tint = color;
     tint.a *= opacityScale;

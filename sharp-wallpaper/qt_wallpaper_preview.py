@@ -8,7 +8,7 @@ from PySide6.QtCore import QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QImage, QPainter, QSurfaceFormat
 from PySide6.QtOpenGL import (
     QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat,
-    QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject,
+    QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject,
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
@@ -26,6 +26,7 @@ class SceneLoader(QThread):
         self.path = path
         self.scene = None
         self.original = QImage()
+        self.texture = QImage()
         self.error = ""
 
     def run(self):
@@ -33,6 +34,10 @@ class SceneLoader(QThread):
             self.scene = load_scene(self.path, self.isInterruptionRequested)
             if self.scene.original:
                 self.original = QImage.fromData(self.scene.original, "PNG")
+                self.texture = self.original
+                if max(self.original.width(), self.original.height()) > 4096:
+                    self.texture = self.original.scaled(4096, 4096, Qt.AspectRatioMode.KeepAspectRatio,
+                                                        Qt.TransformationMode.SmoothTransformation)
                 self.scene.original = b""
         except Exception as exc:
             self.error = f"无法读取作品：{exc}"
@@ -69,12 +74,15 @@ class SceneCanvas(QOpenGLWidget):
         self.scene = None
         self.strength = 50
         self.smoothing = 0
+        self.detail = 0
+        self.texture = QImage()
         self.mouse = (0., 0.)
         self.ready = self.uploaded = False
 
     def initializeGL(self):
         self.ready = self.uploaded = False
         self.scaled = None
+        self.photo_texture = None
         self.half_float = True
         self.gl = self.context().extraFunctions()
         self.program = QOpenGLShaderProgram(self)
@@ -106,12 +114,14 @@ class SceneCanvas(QOpenGLWidget):
         self.program.enableAttributeArray(4)
         self.program.setAttributeBuffer(4, 0x1406, 0, 2)
         self.uniforms = {name: self.program.uniformLocation(name)
-                         for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing")}
+                         for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing", "detail")}
         self.vao.release()
         self.ready = True
 
-    def set_scene(self, scene):
+    def set_scene(self, scene, texture=None):
         self.scene = scene
+        self.texture = texture if texture is not None else QImage()
+        self.detail = scene.detail
         self.uploaded = False
         self.mouse = (0., 0.)
         self.smoothing = scene.smoothing
@@ -162,6 +172,9 @@ class SceneCanvas(QOpenGLWidget):
         self.program.bind()
         self.vao.bind()
         if not self.uploaded:
+            if self.photo_texture:
+                self.photo_texture.destroy()
+                self.photo_texture = None
             self.vertices.bind()
             points = self.scene.points
             self.vertices.allocate(points, len(points))
@@ -182,6 +195,20 @@ class SceneCanvas(QOpenGLWidget):
             return
         if self.scaled:
             gl.glClear(0x4000)
+        if self.detail and not self.texture.isNull():
+            if not self.photo_texture:
+                tex = QOpenGLTexture(self.texture)
+                tex.setMinificationFilter(QOpenGLTexture.Filter.LinearMipMapLinear)
+                tex.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
+                tex.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
+                if tex.isStorageAllocated() and gl.glGetError() == 0:
+                    self.photo_texture = tex
+                else:
+                    tex.destroy()
+                    self.texture = QImage()
+            if self.photo_texture:
+                self.photo_texture.bind(0)
+        gl.glUniform1f(self.uniforms["detail"], self.detail / 100 if self.photo_texture else 0.)
         scale = 1.04 * max(w / camera["width"], h / camera["height"])
         offset = camera["nearDepth"] * self.strength / 100
         gl.glViewport(0, 0, w, h)
@@ -277,11 +304,19 @@ class PreviewPage(QWidget):
         controls.addWidget(self.smoothing_label)
         self.smoothing = QSlider(Qt.Orientation.Horizontal)
         self.smoothing.setAccessibleName("颗粒抑制")
-        self.smoothing.setToolTip("0 保持原有颗粒。数值越高，画面越柔和。仅影响本次预览。")
+        self.smoothing.setToolTip("数值越高，画面越柔和。与原图纹理同时设为 0 可对照旧版效果。")
         self.smoothing.setRange(0, 100)
-        self.set_motion_controls(False)
         self.smoothing.valueChanged.connect(self.adjust_smoothing)
         controls.addWidget(self.smoothing)
+        self.detail_label = QLabel("原图纹理")
+        controls.addWidget(self.detail_label)
+        self.detail = QSlider(Qt.Orientation.Horizontal)
+        self.detail.setAccessibleName("原图纹理")
+        self.detail.setRange(0, 100)
+        self.detail.setToolTip("按深度融合原图。若侧移出现重影，可调低数值。")
+        self.detail.valueChanged.connect(self.adjust_detail)
+        controls.addWidget(self.detail)
+        self.set_motion_controls(False)
         controls.addStretch()
         self.status = QLabel("移动预览区域内的鼠标可查看视差效果。")
         self.status.setWordWrap(True)
@@ -332,7 +367,7 @@ class PreviewPage(QWidget):
             self.stack.addWidget(self.canvas)
         self.loaded = job.path
         scene = job.scene
-        self.canvas.set_scene(scene)
+        self.canvas.set_scene(scene, job.texture)
         self.photo.image = job.original
         self.motion.setEnabled(True)
         self.static.setEnabled(not job.original.isNull())
@@ -347,6 +382,8 @@ class PreviewPage(QWidget):
         self.adjust_strength(scene.strength)
         self.smoothing.setValue(scene.smoothing)
         self.adjust_smoothing(scene.smoothing)
+        self.detail.setValue(scene.detail)
+        self.adjust_detail(scene.detail)
         self.status.setText(f"当前作品　{self.loaded}")
         QTimer.singleShot(0, self.check_context)
 
@@ -368,6 +405,14 @@ class PreviewPage(QWidget):
     def set_motion_controls(self, enabled):
         for widget in (self.strength_label, self.strength, self.smoothing_label, self.smoothing):
             widget.setEnabled(enabled)
+        for widget in (self.detail_label, self.detail):
+            widget.setEnabled(enabled and not self.photo.image.isNull())
+
+    def adjust_detail(self, value):
+        self.detail_label.setText(f"原图纹理　{value}%")
+        if self.canvas:
+            self.canvas.detail = value
+            self.canvas.update()
 
     def adjust_smoothing(self, value):
         self.smoothing_label.setText(f"颗粒抑制　{value}%")

@@ -1,6 +1,7 @@
 """从本地照片生成可供 Wallpaper Engine 使用的项目或 ZIP。"""
 
 import argparse
+import base64
 from contextlib import ExitStack
 from datetime import datetime, timedelta
 import json
@@ -68,6 +69,20 @@ def track_inference(model, progress, hooks):
             hooks.callback(hook.remove)
 
 
+def write_texture(image, path):
+    # 离线网页通过内嵌 JPEG 读取纹理，避免 file:// 跨文件访问限制。
+    from io import BytesIO
+    from PIL import Image
+    # 不复制整幅高像素原片，单独生成长边至多 4096 的纹理。
+    scale = min(1., 4096 / max(image.size))
+    size = tuple(max(1, round(n * scale)) for n in image.size)
+    texture = image if size == image.size else image.resize(size, Image.Resampling.LANCZOS)
+    with BytesIO() as stream:
+        texture.save(stream, "JPEG", quality=96, subsampling=0)
+        path.write_bytes(b'window.sharpTexture="data:image/jpeg;base64,' +
+                         base64.b64encode(stream.getbuffer()) + b'";\n')
+
+
 def reconstruct(photo, ply, preview, crop=None, progress=None):
     if progress is None:
         progress = ExportProgress()
@@ -106,6 +121,7 @@ def reconstruct(photo, ply, preview, crop=None, progress=None):
     cover = Image.fromarray(image)
     # 保存与重建完全相同的转正、裁切像素，缩略封面只用于作品列表。
     cover.save(preview.with_name("original.png"), icc_profile=profile)
+    write_texture(cover, preview.with_name("texture.js"))
     cover.thumbnail((640, 640), Image.Resampling.LANCZOS)
     cover.convert("RGB").save(preview, quality=89)
     torch.set_num_threads(min(6, os.cpu_count() or 1))
@@ -193,7 +209,11 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None):
             "type": "combo", "text": "显示模式", "value": "parallax", "order": 0,
             "options": [{"label": "视差动画", "value": "parallax"}, {"label": "静态原图", "value": "static"}],
         }
-        for order, key in enumerate(("parallax", "smoothing"), 1):
+        properties["detail"] = {"type": "slider", "text": "原图纹理", "value": 80, "min": 0, "max": 100}
+        page = project / "index.html"
+        html = page.read_text("utf-8").replace('<!-- PHOTO_TEXTURE -->', '<script src="texture.js"></script>')
+        page.write_text(html, "utf-8")
+        for order, key in enumerate(("parallax", "smoothing", "detail"), 1):
             properties[key].update(order=order, condition="displaymode.value === 'parallax'")
         config.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         artifact, suffix = project, ""

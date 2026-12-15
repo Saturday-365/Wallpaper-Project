@@ -1,6 +1,8 @@
 """无需模型即可验证两种导出格式的完成时机和时间估算。"""
 
+import base64
 from datetime import datetime
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -8,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import export_wallpaper as exporter
@@ -39,6 +42,8 @@ class ExportProgressTest(unittest.TestCase):
         def reconstruct(photo, ply, preview, crop, progress):
             preview.write_bytes(b"preview")
             (preview.parent / "original.png").write_bytes(b"full image")
+            exporter.write_texture(Image.new("RGB", (20, 10)), preview.parent / "texture.js")
+            (preview.parent / "index.html").write_bytes((exporter.APP_DIR / "web/index.html").read_bytes())
             manifest = exporter.APP_DIR / "web/project.json"
             (preview.parent / "project.json").write_bytes(manifest.read_bytes())
         with patch.object(exporter, "PORTABLE", False), patch.object(exporter.shutil, "which", return_value="node"), \
@@ -66,6 +71,23 @@ class ExportProgressTest(unittest.TestCase):
             self.assertEqual(smoothing["condition"], "displaymode.value === 'parallax'")
             self.assertEqual([properties[k]["order"] for k in ("displaymode", "parallax", "smoothing")], [0, 1, 2])
             self.assertEqual(archive.read(title + "/original.png"), b"full image")
+            self.assertEqual(properties["detail"]["value"], 80)
+            self.assertEqual(properties["detail"]["order"], 3)
+            self.assertEqual(properties["detail"]["condition"], smoothing["condition"])
+            html = archive.read(title + "/index.html")
+            self.assertLess(html.index(b'texture.js'), html.index(b'viewer.js'))
+            self.assertIn(b'data:image/jpeg;base64,', archive.read(title + "/texture.js"))
+
+    def test_texture_limits_long_edge_without_modifying_original(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "texture.js"
+        for size, expected in [((100, 40), (100, 40)), ((50, 5120), (40, 4096))]:
+            photo = Image.new("RGB", size, (85, 45, 5))
+            exporter.write_texture(photo, path)
+            self.assertEqual(photo.size, size)
+            url = json.loads(path.read_text("ascii").split("=", 1)[1].strip().rstrip(";"))
+            with Image.open(BytesIO(base64.b64decode(url.split(",")[1], validate=True))) as texture:
+                self.assertEqual(texture.size, expected)
+                self.assertEqual(texture.format, "JPEG")
 
     def test_suffix_uses_selected_photo_and_validates_combined_length(self):
         photo = Path("江边.傍晚.jpg")
