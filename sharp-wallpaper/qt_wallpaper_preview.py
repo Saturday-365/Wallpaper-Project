@@ -7,7 +7,8 @@ import struct
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QImage, QPainter, QSurfaceFormat
 from PySide6.QtOpenGL import (
-    QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject,
+    QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat,
+    QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject,
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
@@ -74,6 +75,7 @@ class SceneCanvas(QOpenGLWidget):
     def initializeGL(self):
         self.ready = self.uploaded = False
         self.scaled = None
+        self.half_float = True
         self.gl = self.context().extraFunctions()
         self.program = QOpenGLShaderProgram(self)
         for kind, filename in ((QOpenGLShader.ShaderTypeBit.Vertex, "gaussian.vert"),
@@ -129,6 +131,28 @@ class SceneCanvas(QOpenGLWidget):
         self.update()
         super().leaveEvent(event)
 
+    def bind_target(self, w, h, downscaled):
+        # 与 WebGL 一致，最多分配一张 4K 半精度缓冲；失败时保留原有画布上限。
+        precise = self.half_float and self.smoothing > 0 and w * h <= 3840 * 2160
+        if not precise and not downscaled:
+            self.scaled = None
+            return True
+        texture_format = 0x881A if precise else 0x8058  # RGBA16F / RGBA8
+        if (not self.scaled or self.scaled.width() != w or self.scaled.height() != h or
+                self.scaled.format().internalTextureFormat() != texture_format):
+            self.scaled = None
+            fmt = QOpenGLFramebufferObjectFormat()
+            fmt.setInternalTextureFormat(texture_format)
+            self.scaled = QOpenGLFramebufferObject(w, h, fmt)
+        if self.scaled.isValid() and self.scaled.bind():
+            return True
+        self.gl.glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
+        self.scaled = None
+        if precise:
+            self.half_float = False
+            return self.bind_target(w, h, downscaled)
+        return False
+
     def paintGL(self):
         gl = self.gl
         gl.glClearColor(.08, .09, .09, 1)
@@ -152,13 +176,11 @@ class SceneCanvas(QOpenGLWidget):
         # 先按作品的像素上限渲染，再铺满左侧预览区域，与网页播放器一致。
         ratio = min(1., math.sqrt(camera["maxPixels"] / (screen_w * screen_h)))
         w, h = max(1, int(screen_w * ratio)), max(1, int(screen_h * ratio))
-        if ratio < 1:
-            if self.scaled is None or (self.scaled.width(), self.scaled.height()) != (w, h):
-                self.scaled = QOpenGLFramebufferObject(w, h)
-            if not self.scaled.bind():
-                self.vao.release()
-                self.failed.emit("无法创建预览画布，请检查显卡驱动。")
-                return
+        if not self.bind_target(w, h, ratio < 1):
+            self.vao.release()
+            self.failed.emit("无法创建预览画布，请检查显卡驱动。")
+            return
+        if self.scaled:
             gl.glClear(0x4000)
         scale = 1.04 * max(w / camera["width"], h / camera["height"])
         offset = camera["nearDepth"] * self.strength / 100
@@ -176,7 +198,7 @@ class SceneCanvas(QOpenGLWidget):
         gl.glUniform2f(self.uniforms["eye"], self.mouse[0] * offset * .026, self.mouse[1] * offset * .018)
         gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
         self.vao.release()
-        if ratio < 1:
+        if self.scaled:
             target = self.defaultFramebufferObject()
             gl.glBindFramebuffer(0x8CA9, target)  # GL_DRAW_FRAMEBUFFER
             gl.glBlitFramebuffer(0, 0, w, h, 0, 0, screen_w, screen_h, 0x4000, 0x2601)

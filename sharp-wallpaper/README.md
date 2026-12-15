@@ -35,6 +35,8 @@ v1.3.2 支持固定后缀和双模式播放，工作台、快捷方式和安装�
 
 本地测试版 1.3.3 增加“颗粒抑制”。它根据画布上的采样间距扩大较小的高斯点，并按面积变化降低不透明度。对比时可将“鼠标视差强度”设为 0，再调节“颗粒抑制”。新作品默认 60%，设为 0 可对照旧版渲染。较高的数值会让背景更平滑，也可能柔化睫毛、发丝等细节。预览旧作品时从 0 开始，调整不会写回作品。
 
+从 1.3.4 起，开启颗粒抑制时，工作台和新版壁纸会在支持的设备上使用半精度浮点缓冲，减少颜色逐层叠加时的取整误差。画布超过 4K 像素总量或缓冲不可用时自动回退。关闭颗粒抑制可恢复普通混合并节省显存。
+
 ### 模型和启动问题
 
 打开 Qt 的“模型管理”即可从苹果下载约 2.81 GB 的模型。点击“暂停下载”或关闭窗口会保留已写入的部分，下次可继续。下载完成后会校验文件大小和 SHA-256，通过后切回“制作壁纸”即可导出。
@@ -109,7 +111,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.3.3
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.3.4
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。

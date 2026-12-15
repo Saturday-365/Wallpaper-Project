@@ -64,6 +64,52 @@ function makeProgram(gl) {
     return program;
 }
 
+// 半精度缓冲只用于高斯叠加。分辨率过高或设备不支持时沿用默认画布。
+function createBlendTarget(gl) {
+    let supported = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    const limit = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+    let buffer, target, width, height;
+    function release() {
+        if (target) gl.deleteFramebuffer(target);
+        if (buffer) gl.deleteRenderbuffer(buffer);
+        target = buffer = null;
+    }
+    function begin(w, h, enabled) {
+        if (!supported || !enabled || w*h > 3840*2160 || Math.max(w,h) > limit) {
+            release();
+            return;
+        }
+        if (target && width === w && height === h) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+            return;
+        }
+        release();
+        width = w;
+        height = h;
+        target = gl.createFramebuffer();
+        buffer = gl.createRenderbuffer();
+        if (target && buffer) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+            gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+            gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA16F, w, h);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+            gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+            if (gl.getError() === gl.NO_ERROR &&
+                gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) return;
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        supported = false;
+        release();
+    }
+    function present() {
+        if (!target) return;
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        gl.blitFramebuffer(0,0,width,height, 0,0,width,height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    return {begin, present, release};
+}
+
 function loadSharpScene(camera, byteLength, chunks) {
     try {
         const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
@@ -96,6 +142,7 @@ function loadSharpScene(camera, byteLength, chunks) {
             key => [key, gl.getUniformLocation(program, key)]));
         const maxPixels = Math.min(camera.width*camera.height, camera.maxPixels || 1920*1080);
         const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+        const blendTarget = createBlendTarget(gl);
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
         function draw() {
             frame = 0;
@@ -114,6 +161,7 @@ function loadSharpScene(camera, byteLength, chunks) {
                 eyeX = targetX;
                 eyeY = targetY;
             }
+            blendTarget.begin(w, h, smoothing > 0);
             gl.viewport(0, 0, w, h);
             gl.clear(gl.COLOR_BUFFER_BIT);
             gl.uniform2f(uniforms.viewport, w, h);
@@ -124,9 +172,11 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.uniform2f(uniforms.principal, w/2+scale*(camera.cx-camera.width/2), h/2+scale*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, eyeX*camera.nearDepth*0.026, eyeY*camera.nearDepth*0.018);
             gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
+            blendTarget.present();
             if (eyeX !== targetX || eyeY !== targetY) refresh();
         }
         refresh = () => {
+            if (still) blendTarget.release();
             if (still && frame) {
                 cancelAnimationFrame(frame);
                 frame = 0;
