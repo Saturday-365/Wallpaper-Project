@@ -5,13 +5,13 @@ from pathlib import Path
 import struct
 
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtGui import QImage, QPainter, QSurfaceFormat
 from PySide6.QtOpenGL import (
     QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShaderProgram, QOpenGLVertexArrayObject,
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QStackedLayout,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QRadioButton, QSlider, QStackedLayout,
     QVBoxLayout, QWidget,
 )
 
@@ -24,13 +24,35 @@ class SceneLoader(QThread):
         super().__init__(parent)
         self.path = path
         self.scene = None
+        self.original = QImage()
         self.error = ""
 
     def run(self):
         try:
             self.scene = load_scene(self.path, self.isInterruptionRequested)
+            if self.scene.original:
+                self.original = QImage.fromData(self.scene.original, "PNG")
+                self.scene.original = b""
         except Exception as exc:
             self.error = f"无法读取作品：{exc}"
+
+
+class PhotoCanvas(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.image = QImage()
+
+    def paintEvent(self, event):
+        if self.image.isNull():
+            return
+        # 对齐网页的 object-fit: cover，保持原比例居中填满窗口。
+        size = self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            target = self.rect()
+            target.setSize(size)
+            target.moveCenter(self.rect().center())
+            painter.drawImage(target, self.image)
 
 
 class SceneCanvas(QOpenGLWidget):
@@ -177,6 +199,8 @@ class PreviewPage(QWidget):
         self.empty.setWordWrap(True)
         self.empty.setStyleSheet("background:#202a24; color:#e6eee7; border-radius:6px;")
         self.stack.addWidget(self.empty)
+        self.photo = PhotoCanvas()
+        self.stack.addWidget(self.photo)
         panel = QFrame()
         panel.setObjectName("panel")
         panel.setFixedWidth(298)
@@ -203,6 +227,16 @@ class PreviewPage(QWidget):
         self.details.setWordWrap(True)
         controls.addWidget(self.details)
         controls.addSpacing(14)
+        modes = QHBoxLayout()
+        self.motion = QRadioButton("视差动画")
+        self.static = QRadioButton("静态原图")
+        self.motion.setChecked(True)
+        self.motion.setEnabled(False)
+        self.static.setEnabled(False)
+        self.static.toggled.connect(self.switch_mode)
+        modes.addWidget(self.motion)
+        modes.addWidget(self.static)
+        controls.addLayout(modes)
         self.strength_label = QLabel("鼠标视差强度")
         controls.addWidget(self.strength_label)
         self.strength = QSlider(Qt.Orientation.Horizontal)
@@ -262,6 +296,11 @@ class PreviewPage(QWidget):
         self.loaded = job.path
         scene = job.scene
         self.canvas.set_scene(scene)
+        self.photo.image = job.original
+        self.motion.setEnabled(True)
+        self.static.setEnabled(not job.original.isNull())
+        self.static.setToolTip("此作品缺少可用的静态原图，请用新版本重新导出。" if job.original.isNull() else "")
+        self.motion.setChecked(True)
         self.stack.setCurrentWidget(self.canvas)
         camera = scene.camera
         self.details.setText(f"{scene.title}\n\n场景尺寸　{camera['width']} × {camera['height']}\n"
@@ -278,8 +317,15 @@ class PreviewPage(QWidget):
 
     def display_error(self, message):
         self.empty.setText(message)
-        self.stack.setCurrentWidget(self.empty)
-        self.strength.setEnabled(False)
+        self.motion.setEnabled(False)
+        if not self.static.isChecked():
+            self.stack.setCurrentWidget(self.empty)
+            self.strength.setEnabled(False)
+
+    def switch_mode(self, still):
+        self.stack.setCurrentWidget(self.photo if still else self.canvas)
+        self.strength.setEnabled(not still)
+        self.strength_label.setEnabled(not still)
 
     def adjust_strength(self, value):
         self.strength_label.setText(f"鼠标视差强度　{value}%")

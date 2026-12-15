@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QStandardPaths, Qt
-from PySide6.QtGui import QColor, QImage, QPalette, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListView, QMainWindow, QMessageBox, QProgressBar, QPushButton, QStyledItemDelegate,
@@ -72,6 +72,7 @@ QTabBar::tab:selected { background: #e1ece3; color: #194b30; border-bottom-color
 
 
 def apply_workbench_theme(app):
+    app.setWindowIcon(QIcon(str(APP_DIR / "workbench.ico")))
     # 弹层窗口和列表委托也读取调色板，确保文字与所在表面使用同一套颜色。
     app.setStyle("Fusion")
     palette = app.style().standardPalette()
@@ -172,7 +173,7 @@ class Studio(QMainWindow):
         self.panel.setFixedWidth(298)
         body.addWidget(self.panel)
         controls = QVBoxLayout(self.panel)
-        controls.setContentsMargins(16, 18, 16, 18)
+        controls.setContentsMargins(16, 14, 16, 14)
         controls.setSpacing(7)
         controls.addWidget(label("裁切", "section"))
         row = QHBoxLayout()
@@ -186,7 +187,7 @@ class Studio(QMainWindow):
         controls.addLayout(row)
         self.dimensions = label("原图   —\n选区   —", "muted")
         controls.addWidget(self.dimensions)
-        controls.addSpacing(10)
+        controls.addSpacing(4)
         controls.addWidget(label("导出设置", "section"))
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("壁纸名称"))
@@ -196,14 +197,31 @@ class Studio(QMainWindow):
         self.name.setEnabled(False)
         name_row.addWidget(self.name, 1)
         controls.addLayout(name_row)
-        controls.addWidget(QLabel("画布像素上限"))
+        suffix_row = QHBoxLayout()
+        suffix_row.addWidget(QLabel("固定后缀"))
+        self.suffix = QLineEdit(self.settings.value("nameSuffix", "", type=str))
+        self.suffix.setAccessibleName("固定后缀")
+        self.suffix.setPlaceholderText("留空关闭，自动加 -")
+        self.suffix.setToolTip("自动记住输入的后缀，无需导出。清空后下次仍为空。")
+        self.suffix.setClearButtonEnabled(True)
+        suffix_row.addWidget(self.suffix, 1)
+        controls.addLayout(suffix_row)
+        self.title_preview = label("", "muted")
+        self.title_preview.setTextFormat(Qt.TextFormat.PlainText)
+        controls.addWidget(self.title_preview)
+        self.suffix.textChanged.connect(self.suffix_changed)
+        self.name.textChanged.connect(self.update_title)
+        self.update_title()
+        quality_row = QHBoxLayout()
+        quality_row.addWidget(QLabel("画布像素上限"))
         self.quality = choice_box()
         self.quality.setAccessibleName("画布像素上限")
         for key, title in zip(QUALITIES, ("720p", "1080p", "1440p", "4K", "原图像素")):
             self.quality.addItem(title, key)
         index = self.quality.findData(self.settings.value("quality", "1080p"))
         self.quality.setCurrentIndex(index if index >= 0 else 1)
-        controls.addWidget(self.quality)
+        quality_row.addWidget(self.quality, 1)
+        controls.addLayout(quality_row)
         self.pixels = label("选择照片后显示可用像素", "muted")
         controls.addWidget(self.pixels)
         controls.addWidget(QLabel("导出格式"))
@@ -284,6 +302,24 @@ class Studio(QMainWindow):
         self.view.crop = self.view.sceneRect()
         self.view.refresh_crop()
 
+    def suffix_changed(self, text):
+        # 后缀独立于当前照片和名称校验，清空也要保存。
+        self.settings.setValue("nameSuffix", text)
+        self.update_title()
+
+    def update_title(self):
+        suffix = self.suffix.text().strip()
+        base = self.name.text() if self.photo else "照片名称"
+        try:
+            title = wallpaper_title(self.photo, base, suffix)
+        except ValueError as exc:
+            self.title_preview.setText("请检查名称或后缀")
+            self.title_preview.setToolTip(str(exc))
+            return
+        self.title_preview.setToolTip(title)
+        self.title_preview.setText(self.title_preview.fontMetrics().elidedText(
+            "导出为　" + title, Qt.TextElideMode.ElideMiddle, self.panel.width() - 36))
+
     def update_dimensions(self):
         if self.view.bounds.isEmpty():
             return
@@ -305,7 +341,7 @@ class Studio(QMainWindow):
 
     def export(self):
         try:
-            title = wallpaper_title(self.photo, self.name.text())
+            title = wallpaper_title(self.photo, self.name.text(), self.suffix.text())
         except ValueError as exc:
             QMessageBox.warning(self, "壁纸名称", str(exc))
             self.name.setFocus()
@@ -384,12 +420,21 @@ class Studio(QMainWindow):
             self.status.setText("正在生成，请在导出完成后关闭窗口。")
             event.ignore()
         else:
+            # 直接退出时也写入最后一次编辑，不依赖导出成功。
+            self.settings.sync()
+            if self.settings.status() != QSettings.Status.NoError:
+                QMessageBox.warning(self, "设置保存失败", "无法保存工作台设置，请检查设置文件的写入权限。\n" +
+                                    self.settings.fileName())
             self.models.shutdown()
             self.preview.shutdown()
             super().closeEvent(event)
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        import ctypes
+        # 与开始菜单快捷方式共用标识，让任务栏识别工作台窗口。
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WallpaperProject.SharpWallpaperQt")
     app = QApplication(sys.argv)
     apply_workbench_theme(app)
     window = Studio()

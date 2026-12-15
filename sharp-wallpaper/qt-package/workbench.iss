@@ -3,6 +3,7 @@
 AppId={{91714A87-2C87-495C-BB50-5FFDC8FC1481}
 AppName=空间壁纸工作台
 AppVersion={#AppVersion}
+SetupIconFile={#Payload}\workbench.ico
 VersionInfoVersion={#AppVersion}.0
 AppPublisher=Wallpaper-Project
 AppPublisherURL=https://github.com/Saturday-365/Wallpaper-Project
@@ -33,8 +34,8 @@ Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cr
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Icons]
-Name: "{group}\空间壁纸工作台"; Filename: "{app}\空间壁纸工作台.exe"
-Name: "{autodesktop}\空间壁纸工作台"; Filename: "{app}\空间壁纸工作台.exe"; Tasks: desktopicon
+Name: "{group}\空间壁纸工作台"; Filename: "{app}\空间壁纸工作台.exe"; AppUserModelID: "WallpaperProject.SharpWallpaperQt"
+Name: "{autodesktop}\空间壁纸工作台"; Filename: "{app}\空间壁纸工作台.exe"; AppUserModelID: "WallpaperProject.SharpWallpaperQt"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\空间壁纸工作台.exe"; Description: "{cm:LaunchProgram,空间壁纸工作台}"; Flags: nowait postinstall skipifsilent

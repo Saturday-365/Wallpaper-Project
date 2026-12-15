@@ -15,6 +15,18 @@ class Scene:
     camera: dict
     strength: int
     points: bytes
+    original: bytes = b""
+
+
+def read_original(source, size):
+    # 静态图片是可选资源，缺失或损坏时仍可查看三维场景。
+    if size > 256 * 1024 * 1024:
+        return b""
+    try:
+        with source() as stream:
+            return stream.read(size)
+    except (OSError, RuntimeError, zipfile.BadZipFile):
+        return b""
 
 
 def read_scene(manifest, stream, fallback, cancelled):
@@ -71,9 +83,17 @@ def load_scene(path, cancelled=lambda: False):
             if scene not in archive.namelist():
                 raise ValueError("ZIP 中缺少 scene.js。")
             with archive.open(projects[0]) as manifest, archive.open(scene) as stream:
-                return read_scene(manifest, stream, path.stem, cancelled)
+                result = read_scene(manifest, stream, path.stem, cancelled)
+            original = str(PurePosixPath(scene).with_name("original.png"))
+            if original in archive.namelist() and not cancelled():
+                result.original = read_original(lambda: archive.open(original), archive.getinfo(original).file_size)
+            return result
     folder = path if path.is_dir() else path.parent
     if not path.is_dir() and path.name.lower() not in ("project.json", "index.html"):
         raise ValueError("请选择项目文件夹、project.json、index.html 或导出的 ZIP。")
     with (folder / "project.json").open("rb") as manifest, (folder / "scene.js").open("rb") as stream:
-        return read_scene(manifest, stream, folder.name, cancelled)
+        result = read_scene(manifest, stream, folder.name, cancelled)
+    original = folder / "original.png"
+    if original.is_file() and not cancelled():
+        result.original = read_original(lambda: original.open("rb"), original.stat().st_size)
+    return result

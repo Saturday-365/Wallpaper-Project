@@ -38,21 +38,37 @@ class ExportProgressTest(unittest.TestCase):
         photo.touch()
         def reconstruct(photo, ply, preview, crop, progress):
             preview.write_bytes(b"preview")
-            (preview.parent / "project.json").write_text("{}", encoding="utf-8")
+            (preview.parent / "original.png").write_bytes(b"full image")
+            manifest = exporter.APP_DIR / "web/project.json"
+            (preview.parent / "project.json").write_bytes(manifest.read_bytes())
         with patch.object(exporter, "PORTABLE", False), patch.object(exporter.shutil, "which", return_value="node"), \
                 patch.object(exporter, "reconstruct", reconstruct), patch.object(exporter.subprocess, "run") as build:
             build.return_value.returncode = 0
             return exporter.export(photo, root / "exports", mode, name=name)
 
     def test_custom_title_matches_project_and_output_names(self):
-        title = "春夜 · 山谷"
+        title = exporter.wallpaper_title(Path("照片.jpg"), "春夜", "山谷")
+        self.assertEqual(title, "春夜-山谷")
         folder = self.run_export("folder", title)
         self.assertEqual(folder.name, title)
         self.assertEqual(json.loads((folder / "project.json").read_bytes())["title"], title)
         package = self.run_export("zip", title)
         self.assertEqual(package.name, title + ".zip")
         with zipfile.ZipFile(package) as archive:
-            self.assertEqual(json.loads(archive.read(title + "/project.json"))["title"], title)
+            manifest = json.loads(archive.read(title + "/project.json"))
+            self.assertEqual(manifest["title"], title)
+            properties = manifest["general"]["properties"]
+            self.assertEqual(properties["displaymode"]["value"], "parallax")
+            self.assertEqual([o["value"] for o in properties["displaymode"]["options"]], ["parallax", "static"])
+            self.assertEqual(archive.read(title + "/original.png"), b"full image")
+
+    def test_suffix_uses_selected_photo_and_validates_combined_length(self):
+        photo = Path("江边.傍晚.jpg")
+        self.assertEqual(exporter.wallpaper_title(photo, suffix="  "), "江边.傍晚")
+        self.assertEqual(exporter.wallpaper_title(photo, suffix=" 系列 "), "江边.傍晚-系列")
+        for suffix in ("目录/名字", "结尾.", "山" * 250):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                exporter.wallpaper_title(photo, suffix=suffix)
 
     def test_reject_invalid_windows_names_before_export(self):
         for name in ("", "  ", "..", "../a", "a\\b", "x:y", "COM1.txt", "名称.", "名称 ", "a\nb"):

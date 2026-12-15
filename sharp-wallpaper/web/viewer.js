@@ -2,11 +2,39 @@
 
 
 const canvas = document.querySelector('canvas');
+const original = document.querySelector('img');
 const statusText = document.querySelector('output');
 let strength = 0.5;
 let refresh = () => {};
+let sceneStatus = statusText.textContent;
+let still = false;
+
+function showSceneError(message) {
+    sceneStatus = message;
+    if (!still) {
+        statusText.hidden = false;
+        statusText.textContent = message;
+    }
+}
+
+function setDisplayMode(staticPhoto) {
+    still = staticPhoto;
+    canvas.hidden = still;
+    original.hidden = !still;
+    if (still && !original.getAttribute('src')) original.src = 'original.png';
+    statusText.textContent = still ? '正在载入原图…' : sceneStatus;
+    statusText.hidden = still ? original.naturalWidth > 0 : !sceneStatus;
+    refresh();
+}
+
+original.onload = () => { if (still) statusText.hidden = true; };
+original.onerror = () => {
+    original.removeAttribute('src');
+    if (still) statusText.textContent = '静态原图缺失或损坏，请切回视差动画或重新导出。';
+};
 window.wallpaperPropertyListener = {
     applyUserProperties(properties) {
+        if (properties.displaymode) setDisplayMode(properties.displaymode.value === 'static');
         if (properties.parallax) {
             strength = Math.max(0, Math.min(1, Number(properties.parallax.value)/100));
             refresh();
@@ -65,6 +93,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
         function draw() {
             frame = 0;
+            if (still) return;
             // 控制像素总量，鼠标静止后停止绘制。
             const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(maxPixels/(innerWidth*innerHeight)),
                 maxViewport[0]/innerWidth, maxViewport[1]/innerHeight);
@@ -88,7 +117,13 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
             if (eyeX !== targetX || eyeY !== targetY) refresh();
         }
-        refresh = () => { if (!frame && !document.hidden) frame = requestAnimationFrame(draw); };
+        refresh = () => {
+            if (still && frame) {
+                cancelAnimationFrame(frame);
+                frame = 0;
+            }
+            if (!still && !frame && !document.hidden) frame = requestAnimationFrame(draw);
+        };
         addEventListener('mousemove', e => {
             mouseX = Math.max(-1, Math.min(1, 2*e.clientX/innerWidth-1));
             mouseY = Math.max(-1, Math.min(1, 2*e.clientY/innerHeight-1));
@@ -99,14 +134,13 @@ function loadSharpScene(camera, byteLength, chunks) {
         document.addEventListener('visibilitychange', refresh);
         canvas.addEventListener('webglcontextlost', e => {
             e.preventDefault();
-            statusText.hidden = false;
-            statusText.textContent = '显卡上下文已中断，正在等待恢复…';
+            showSceneError('显卡上下文已中断，正在等待恢复…');
         });
         canvas.addEventListener('webglcontextrestored', () => location.reload());
-        statusText.hidden = true;
+        sceneStatus = '';
+        if (!still) statusText.hidden = true;
         refresh();
     } catch (error) {
-        statusText.hidden = false;
-        statusText.textContent = '场景加载失败：' + error.message;
+        showSceneError('场景加载失败：' + error.message);
     }
 }

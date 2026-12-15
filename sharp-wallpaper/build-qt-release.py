@@ -13,7 +13,7 @@ import tempfile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "1.2.1"
+VERSION = "1.3.2"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -51,6 +51,10 @@ def add_qt(payload):
     copy_tree(qt / "support", dest / "support")
     (dest / "plugins/platforms").mkdir(parents=True)
     shutil.copy2(qt / "plugins/platforms/qwindows.dll", dest / "plugins/platforms")
+    # Qt 在运行时通过 ICO 插件选择与屏幕缩放比例匹配的图标。
+    (dest / "plugins/imageformats").mkdir()
+    shutil.copy2(qt / "plugins/imageformats/qico.dll", dest / "plugins/imageformats")
+    shutil.copy2(APP / "workbench.ico", payload)
     copy_tree(source / "shiboken6", site / "shiboken6", {Path("include"), Path("lib")})
     for info in distributions(path=[str(source)]):
         if info.metadata["Name"].lower().replace("-", "_") in {"pyside6_essentials", "shiboken6"}:
@@ -91,12 +95,14 @@ def build(version):
                               f'[assembly: AssemblyFileVersion("{version}.0")]\n', encoding="ascii")
         csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         subprocess.run([csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/codepage:65001",
-                        "/reference:System.Windows.Forms.dll", f"/out:{payload / LAUNCHER}",
+                        "/reference:System.Windows.Forms.dll", f"/win32icon:{payload / 'workbench.ico'}",
+                        f"/out:{payload / LAUNCHER}",
                         PACKAGE / "Launcher.cs", attributes], check=True)
         (payload / "使用说明.txt").write_text(
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
             "在“壁纸预览”中选择项目文件夹或导出的 ZIP，移动鼠标查看视差效果。\n"
+            "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
             "Qt、PySide6、Shiboken 使用动态链接；许可文本位于 runtime/licenses，组件版本见包内元数据。\n"
             "上游源码：https://code.qt.io/cgit/qt/qtbase.git/ 和 https://code.qt.io/cgit/pyside/pyside-setup.git/\n"

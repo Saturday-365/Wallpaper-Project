@@ -96,7 +96,7 @@ def reconstruct(photo, ply, preview, crop=None, progress=None):
             rgb.paste(pixels, mask=pixels.getchannel("A"))
             photo = ply.with_name("input.png")
             rgb.save(photo, exif=upright.getexif().tobytes())
-    image, _, focal = load_rgb(photo)
+    image, profile, focal = load_rgb(photo)
     if crop is not None:
         # 裁切坐标以转正后的原图为准；焦距以原始像素计，裁切不改变它。
         x, y, width, height = crop
@@ -104,6 +104,8 @@ def reconstruct(photo, ply, preview, crop=None, progress=None):
             raise ValueError("裁切区域超出照片范围，请重新选择照片和区域。")
         image = image[y:y + height, x:x + width].copy()
     cover = Image.fromarray(image)
+    # 保存与重建完全相同的转正、裁切像素，缩略封面只用于作品列表。
+    cover.save(preview.with_name("original.png"), icc_profile=profile)
     cover.thumbnail((640, 640), Image.Resampling.LANCZOS)
     cover.convert("RGB").save(preview, quality=89)
     torch.set_num_threads(min(6, os.cpu_count() or 1))
@@ -142,9 +144,13 @@ def publish(artifact, destination, title, suffix):
         number += 1
 
 
-def wallpaper_title(photo, name=None):
+def wallpaper_title(photo, name=None, suffix=""):
     title = (photo.stem.rstrip(" .") or "空间壁纸") if name is None else name
-    if not title.strip() or title.endswith((" ", ".")) or PureWindowsPath(title).is_reserved():
+    if not title.strip():
+        raise ValueError("请填写壁纸名称。")
+    if suffix.strip():
+        title += "-" + suffix.strip()
+    if title.endswith((" ", ".")) or PureWindowsPath(title).is_reserved():
         raise ValueError("请输入有效的壁纸名称，避开 Windows 保留名和末尾的空格或句点。")
     if any(c in '<>:"/\\|?*' or ord(c) < 32 for c in title):
         raise ValueError('壁纸名称不能含路径、控制字符或 <>:"/\\|?*。')
@@ -181,6 +187,13 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None):
         config = project / "project.json"
         manifest = json.loads(config.read_text(encoding="utf-8"))
         manifest.update(title=title, preview="preview.jpg")
+        # 单独从 PLY 构建的样片没有照片，仅在照片导出流程添加双模式属性。
+        properties = manifest["general"]["properties"]
+        properties["displaymode"] = {
+            "type": "combo", "text": "显示模式", "value": "parallax", "order": 0,
+            "options": [{"label": "视差动画", "value": "parallax"}, {"label": "静态原图", "value": "static"}],
+        }
+        properties["parallax"].update(order=1, condition="displaymode.value === 'parallax'")
         config.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         artifact, suffix = project, ""
         if mode == "zip":

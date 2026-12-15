@@ -36,3 +36,13 @@ class PreviewTest(unittest.TestCase):
         (self.root / "scene.js").write_text(self.scene.splitlines()[0], encoding="ascii")
         with self.assertRaises(ValueError):
             load_scene(self.root)
+
+    def test_optional_original_in_folder_and_zip(self):
+        self.assertEqual(load_scene(self.root).original, b"")
+        (self.root / "original.png").write_bytes(b"full image")
+        package = self.root / "作品.zip"
+        with zipfile.ZipFile(package, "w") as archive:
+            for name in ("project.json", "scene.js", "original.png"):
+                archive.write(self.root / name, "山谷/" + name)
+        for source in (self.root, package):
+            self.assertEqual(load_scene(source).original, b"full image")
