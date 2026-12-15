@@ -48,3 +48,42 @@ test('扩展缺失、显存分配失败或超过像素预算时直接绘制', ()
         assert.deepEqual(stats, {created: attempts, freed: attempts, presented: 0, bound: null});
     }
 });
+
+test('异步纹理只上传一次，切回静态后不接受过期结果', () => {
+    const images = [];
+    let uploads = 0, releases = 0, frames = 0;
+    context.Image = class { constructor() { images.push(this); } };
+    const gl = {
+        getParameter: () => 4096,
+        createTexture: () => ({}),
+        bindTexture() {}, texParameteri() {}, generateMipmap() {},
+        texImage2D() { uploads++; }, deleteTexture() { releases++; },
+        getError: () => 0, NO_ERROR: 0,
+    };
+    const sampler = context.createPhotoSampler(gl, 'test', () => frames++);
+    sampler.setEnabled(false);
+    assert.equal(images.length, 0);
+    sampler.setEnabled(true);
+    const late = images[0].onload;
+    sampler.setEnabled(false);
+    sampler.setEnabled(true);
+    late();
+    assert.equal(uploads, 0);
+    images[1].onload();
+    sampler.setEnabled(true);
+    assert.equal(sampler.ready(), true);
+    sampler.setEnabled(false);
+    assert.equal(sampler.ready(), false);
+    assert.deepEqual([images.length, uploads, frames, releases], [2, 1, 1, 1]);
+});
+
+test('一次属性变更只刷新一次，过滤重复值、无效值和越界值', () => {
+    const env = vm.createContext({window: {}, document: {querySelector: () => ({})}, frames: 0});
+    vm.runInContext(source + '\nrefresh = () => frames++;', env);
+    const apply = env.window.wallpaperPropertyListener.applyUserProperties;
+    apply({parallax: {value: 0}, smoothing: {value: 40}, detail: {value: 120}});
+    apply({parallax: {value: 0}, detail: {value: 100}});
+    apply({parallax: {value: 'abc'}, smoothing: {value: 40}});
+    assert.equal(env.frames, 1);
+    assert.equal(vm.runInContext('strength === 0 && smoothing === .4 && detail === 1', env), true);
+});

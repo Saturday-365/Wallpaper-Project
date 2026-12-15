@@ -133,13 +133,32 @@ class SceneCanvas(QOpenGLWidget):
 
     def mouseMoveEvent(self, event):
         pos = event.position()
-        self.mouse = (2 * pos.x() / max(1, self.width()) - 1, 2 * pos.y() / max(1, self.height()) - 1)
-        self.update()
+        mouse = (2 * pos.x() / max(1, self.width()) - 1, 2 * pos.y() / max(1, self.height()) - 1)
+        if mouse != self.mouse:
+            self.mouse = mouse
+            if self.strength:
+                self.update()
 
     def leaveEvent(self, event):
         self.mouse = (0., 0.)
-        self.update()
+        if self.strength:
+            self.update()
         super().leaveEvent(event)
+
+    def release_targets(self):
+        # 静态模式和离开预览页时让出纹理及混合缓冲，保留几何数据以便快速切回。
+        if not self.isValid() or not self.ready:
+            return
+        self.makeCurrent()
+        if self.photo_texture:
+            self.photo_texture.destroy()
+            self.photo_texture = None
+        self.scaled = None
+        self.doneCurrent()
+
+    def hideEvent(self, event):
+        self.release_targets()
+        super().hideEvent(event)
 
     def bind_target(self, w, h, downscaled):
         # 与 WebGL 一致，最多分配一张 4K 半精度缓冲；失败时保留原有画布上限。
@@ -171,10 +190,10 @@ class SceneCanvas(QOpenGLWidget):
             return
         self.program.bind()
         self.vao.bind()
+        if self.photo_texture and (not self.uploaded or not self.detail):
+            self.photo_texture.destroy()
+            self.photo_texture = None
         if not self.uploaded:
-            if self.photo_texture:
-                self.photo_texture.destroy()
-                self.photo_texture = None
             self.vertices.bind()
             points = self.scene.points
             self.vertices.allocate(points, len(points))

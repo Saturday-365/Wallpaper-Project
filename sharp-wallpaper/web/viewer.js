@@ -8,6 +8,7 @@ let strength = 0.5;
 let smoothing = 0.6;
 let detail = 0.8;
 let refresh = () => {};
+let updateTexture = () => {};
 let sceneStatus = statusText.textContent;
 let still = false;
 
@@ -26,7 +27,6 @@ function setDisplayMode(staticPhoto) {
     if (still && !original.getAttribute('src')) original.src = 'original.png';
     statusText.textContent = still ? '正在载入原图…' : sceneStatus;
     statusText.hidden = still ? original.naturalWidth > 0 : !sceneStatus;
-    refresh();
 }
 
 original.onload = () => { if (still) statusText.hidden = true; };
@@ -36,21 +36,22 @@ original.onerror = () => {
 };
 window.wallpaperPropertyListener = {
     applyUserProperties(properties) {
-        if (properties.displaymode) setDisplayMode(properties.displaymode.value === 'static');
-        if (properties.parallax) {
-            strength = Math.max(0, Math.min(1, Number(properties.parallax.value)/100));
-            refresh();
-        }
-        if (properties.smoothing) {
-            const value = Number(properties.smoothing.value);
-            if (Number.isFinite(value)) smoothing = Math.max(0, Math.min(1, value/100));
-            refresh();
-        }
-        if (properties.detail) {
-            const value = Number(properties.detail.value);
-            if (Number.isFinite(value)) detail = Math.max(0, Math.min(1, value/100));
-            refresh();
-        }
+        const nextStill = properties.displaymode ? properties.displaymode.value === 'static' : still;
+        const slider = (key, current) => {
+            const value = Number(properties[key]?.value);
+            return Number.isFinite(value) ? Math.max(0, Math.min(1, value/100)) : current;
+        };
+        const nextStrength = slider('parallax', strength);
+        const nextSmoothing = slider('smoothing', smoothing);
+        const nextDetail = slider('detail', detail);
+        if (nextStill === still && nextStrength === strength &&
+            nextSmoothing === smoothing && nextDetail === detail) return;
+        strength = nextStrength;
+        smoothing = nextSmoothing;
+        detail = nextDetail;
+        if (nextStill !== still) setDisplayMode(nextStill);
+        updateTexture();
+        refresh();
     }
 };
 
@@ -116,6 +117,47 @@ function createBlendTarget(gl) {
     return {begin, present, release};
 }
 
+// 仅在需要时解码并上传原图纹理。异步回调必须属于当前这次加载。
+function createPhotoSampler(gl, source, redraw) {
+    let texture, pending, failed = false;
+    function setEnabled(enabled) {
+        if (!enabled) {
+            if (pending) pending.onload = pending.onerror = null;
+            pending = null;
+            if (texture) gl.deleteTexture(texture);
+            texture = null;
+            return;
+        }
+        if (!source || texture || pending || failed) return;
+        const image = pending = new Image();
+        image.onerror = () => { pending = null; failed = true; };
+        image.onload = () => {
+            if (pending !== image) return;
+            pending = null;
+            if (Math.max(image.width, image.height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
+                failed = true;
+                return;
+            }
+            texture = gl.createTexture();
+            if (!texture) { failed = true; return; }
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+            gl.generateMipmap(gl.TEXTURE_2D);
+            if (gl.getError() !== gl.NO_ERROR) {
+                failed = true;
+                setEnabled(false);
+                return;
+            }
+            redraw();
+        };
+        image.src = source;
+    }
+    return {setEnabled, ready: () => !!texture};
+}
+
 function loadSharpScene(camera, byteLength, chunks) {
     try {
         const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false });
@@ -149,29 +191,12 @@ function loadSharpScene(camera, byteLength, chunks) {
         const maxPixels = Math.min(camera.width*camera.height, camera.maxPixels || 1920*1080);
         const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
         const blendTarget = createBlendTarget(gl);
-        let textured = false;
-        if (window.sharpTexture) {
-            const image = new Image();
-            image.onload = () => {
-                if (Math.max(image.width, image.height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return;
-                const texture = gl.createTexture();
-                if (!texture) return;
-                gl.bindTexture(gl.TEXTURE_2D, texture);
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-                gl.generateMipmap(gl.TEXTURE_2D);
-                textured = gl.getError() === gl.NO_ERROR;
-                if (!textured) gl.deleteTexture(texture);
-                refresh();
-            };
-            image.src = window.sharpTexture;
-        }
+        const sampler = createPhotoSampler(gl, window.sharpTexture, () => refresh());
+        updateTexture = () => sampler.setEnabled(!still && detail > 0);
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
         function draw() {
             frame = 0;
-            if (still) return;
+            if (still || document.hidden) return;
             // 控制像素总量，鼠标静止后停止绘制。
             const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(maxPixels/(innerWidth*innerHeight)),
                 maxViewport[0]/innerWidth, maxViewport[1]/innerHeight);
@@ -193,7 +218,7 @@ function loadSharpScene(camera, byteLength, chunks) {
             // SHARP 将 1536 × 1536 输入按步长 2 采样。用完整投影尺寸，兼容居中裁切。
             gl.uniform2f(uniforms.sampleStep, scale*camera.width/768, scale*camera.height/768);
             gl.uniform1f(uniforms.smoothing, smoothing);
-            gl.uniform1f(uniforms.detail, textured ? detail : 0);
+            gl.uniform1f(uniforms.detail, sampler.ready() ? detail : 0);
             gl.uniform2f(uniforms.focal, scale*camera.fx, scale*camera.fy);
             gl.uniform2f(uniforms.principal, w/2+scale*(camera.cx-camera.width/2), h/2+scale*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, eyeX*camera.nearDepth*0.026, eyeY*camera.nearDepth*0.018);
@@ -203,18 +228,22 @@ function loadSharpScene(camera, byteLength, chunks) {
         }
         refresh = () => {
             if (still) blendTarget.release();
-            if (still && frame) {
+            if ((still || document.hidden) && frame) {
                 cancelAnimationFrame(frame);
                 frame = 0;
             }
             if (!still && !frame && !document.hidden) frame = requestAnimationFrame(draw);
         };
-        addEventListener('mousemove', e => {
-            mouseX = Math.max(-1, Math.min(1, 2*e.clientX/innerWidth-1));
-            mouseY = Math.max(-1, Math.min(1, 2*e.clientY/innerHeight-1));
-            refresh();
-        });
-        document.documentElement.addEventListener('mouseleave', () => { mouseX = mouseY = 0; refresh(); });
+        function move(x, y) {
+            if (x === mouseX && y === mouseY) return;
+            mouseX = x;
+            mouseY = y;
+            if (strength && !still) refresh();
+        }
+        addEventListener('mousemove', e => move(
+            Math.max(-1, Math.min(1, 2*e.clientX/Math.max(innerWidth, 1)-1)),
+            Math.max(-1, Math.min(1, 2*e.clientY/Math.max(innerHeight, 1)-1))));
+        document.documentElement.addEventListener('mouseleave', () => move(0, 0));
         addEventListener('resize', refresh);
         document.addEventListener('visibilitychange', refresh);
         canvas.addEventListener('webglcontextlost', e => {
@@ -224,6 +253,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         canvas.addEventListener('webglcontextrestored', () => location.reload());
         sceneStatus = '';
         if (!still) statusText.hidden = true;
+        updateTexture();
         refresh();
     } catch (error) {
         showSceneError('场景加载失败：' + error.message);

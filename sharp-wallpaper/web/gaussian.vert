@@ -8,7 +8,7 @@ uniform vec2 sampleStep;
 uniform float smoothing;
 out vec2 delta;
 out vec2 photoUV;
-flat out float shift;
+flat out float motionWeight;
 flat out vec4 tint;
 void main() {
     vec3 p = center - vec3(eye, 0.);
@@ -44,9 +44,9 @@ void main() {
 
     // 按点的深度反投影到原图，前后景分别移动。
     vec2 move = focal * eye / p.z;
-    vec2 fullSize = sampleStep*768.;
-    photoUV = (pixel+move-viewport*.5)/fullSize+.5;
-    shift = length(move/fullSize);
+    vec2 fullSize = sampleStep * 768.;
+    photoUV = (pixel + move - viewport*.5) / fullSize + .5;
+    motionWeight = smoothstep(.0005, .006, length(move / fullSize));
     gl_Position = vec4((2.*pixel/viewport-1.) * vec2(1.,-1.), 0., 1.);
     tint = color;
     tint.a *= opacityScale;
