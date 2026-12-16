@@ -1,13 +1,13 @@
 # Qt 空间壁纸工作台
 
-把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v1.3.2 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v1.3.2)
+把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v1.4.3 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v1.4.3)
 
 ## 安装与升级 Qt 工作台
 
 | 拿到的文件 | 使用方法 |
 | --- | --- |
-| [SharpWallpaper-Qt-1.3.2-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.3.2/SharpWallpaper-Qt-1.3.2-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
-| [SharpWallpaper-Qt-1.3.2-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.3.2/SharpWallpaper-Qt-1.3.2-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
+| [SharpWallpaper-Qt-1.4.3-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.4.3/SharpWallpaper-Qt-1.4.3-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
+| [SharpWallpaper-Qt-1.4.3-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v1.4.3/SharpWallpaper-Qt-1.4.3-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
 
 两种包均自带 Python、Node.js、Qt 和 CPU 推理依赖。打开“模型管理”检查本机模型；若尚未安装，点击“下载模型”，校验完成后即可离线制作。播放端只需 Wallpaper Engine 和导出的作品。
 
@@ -15,7 +15,7 @@
 
 ## Qt 制作界面
 
-v1.3.2 支持固定后缀和双模式播放，工作台、快捷方式和安装包统一使用青山图标。
+v1.4.3 支持按作品原比例预览壁纸。新导出的作品可以在 Wallpaper Engine 中调节颗粒抑制和原图纹理。
 
 ### 从照片到壁纸
 
