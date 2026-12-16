@@ -23,13 +23,24 @@ float textureConfidence(vec2 uv, float colorError, out float stability) {
     }
     float spread = sqrt(max(0., moments.y - mean * mean));
     // 抑制半精度取整产生的微小波动。只有前后景在屏幕上分离时才减弱纹理。
-    float mixedDepth = smoothstep(.06, .22, spread / max(mean, .001));
-    float separation = smoothstep(0., 4., spread * depthMotion.y);
+    float relativeSpread = spread / max(mean, .001);
+    float rejection = 0.;
+    float mixedDepth = 0.;
+    if (relativeSpread > .045) {
+        float offset = spread * depthMotion.y;
+        mixedDepth = smoothstep(.06, .22, relativeSpread);
+        float separation = smoothstep(0., 4., offset);
+        // 明暗反差大的混合轮廓容易把前景颜色带到背景。按像素分离距离平滑收回纹理。
+        float offset2 = offset * offset;
+        float spill = smoothstep(.035, .18, colorError) * smoothstep(.045, .15, relativeSpread);
+        float halo = spill * (offset2 / (offset2 + 1.9));
+        rejection = max(.85 * mixedDepth * separation, halo);
+    }
     // 深度稳定且对齐时，保留原片中高斯颜色没有记录的细节。
     float risk = max(mixedDepth, smoothstep(0., 1., gap));
     stability = 1. - risk;
     float colorPenalty = motionWeight * smoothstep(.08, .34, colorError) * mix(.5, 1., risk);
-    return visible * (1. - .85 * mixedDepth * separation) * (1. - colorPenalty);
+    return visible * (1. - rejection) * (1. - colorPenalty);
 }
 
 vec3 blendPhoto(vec3 paint) {

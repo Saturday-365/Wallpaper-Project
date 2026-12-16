@@ -105,6 +105,15 @@ class TextureDepthTest(unittest.TestCase):
             self.assertLessEqual(abs(a - b), 5)
             self.assertLessEqual(b, a + 1)
 
+        # 高反差原片与灰色高斯重叠。中等深度差也应收回错位的亮边，平面保留纹理。
+        dpr = canvas.devicePixelRatioF()
+        canvas.resize(round(256 / dpr), round(128 / dpr))
+        self.texture.fill(QColor(210, 210, 210))
+        flat, mixed = sweep(1.), sweep(2.)
+        self.assertAlmostEqual(mixed[0], flat[0], delta=1)
+        self.assertGreater(flat[-1], 160)
+        self.assertLess(mixed[-1], 138)
+
     def test_framing_translates_scene_and_texture_without_moving_depth_map(self):
         canvas = self.canvas
         canvas.resize(128, 128)
