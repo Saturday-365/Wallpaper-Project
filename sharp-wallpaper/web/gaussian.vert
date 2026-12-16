@@ -50,7 +50,8 @@ void main() {
     depthMotion = vec2(nearDepth / p.z, length(focal * eye) / nearDepth);
     vec2 fullSize = sampleStep * 768.;
     photoUV = (pixel + move - viewport*.5) / fullSize + .5;
-    motionWeight = smoothstep(.0005, .006, length(move / fullSize));
+    // 从正中缓慢起步，避免纹理在很短的移动距离内骤变。
+    motionWeight = smoothstep(0., .01, length(move / fullSize));
     gl_Position = vec4((2.*pixel/viewport-1.) * vec2(1.,-1.), 0., 1.);
     tint = color;
     tint.a *= opacityScale;

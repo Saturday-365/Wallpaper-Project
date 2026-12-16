@@ -32,7 +32,7 @@ class TextureDepthTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_occluded_background_does_not_receive_foreground_texture(self):
+    def setUp(self):
         canvas = SceneCanvas()
         self.addCleanup(canvas.close)
         canvas.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -42,9 +42,13 @@ class TextureDepthTest(unittest.TestCase):
         if not canvas.isValid() or canvas.context().format().version() < (3, 3):
             self.skipTest("需要 OpenGL 3.3")
         self.assertTrue(canvas.ready, canvas.program.log())
-        texture = QImage(256, 128, QImage.Format.Format_RGB32)
-        texture.fill(QColor(160, 160, 160))
-        canvas.set_scene(overlap_scene(), texture)
+        self.canvas = canvas
+        self.texture = QImage(256, 128, QImage.Format.Format_RGB32)
+        self.texture.fill(QColor(160, 160, 160))
+
+    def test_occluded_background_does_not_receive_foreground_texture(self):
+        canvas = self.canvas
+        canvas.set_scene(overlap_scene(), self.texture)
         canvas.mouse = (1., 0.)
 
         def sample():
@@ -70,3 +74,33 @@ class TextureDepthTest(unittest.TestCase):
         canvas.mouse = (1., 0.)
         self.assertEqual(sample(), baseline)
         self.assertIsNone(canvas.reference)
+
+    def test_mixed_depth_fades_gradually_and_returns_to_center(self):
+        canvas = self.canvas
+
+        def sweep(background_z):
+            # 两张同色表面，改变背后那层的距离来隔离深度变化的影响。
+            scene = overlap_scene()
+            scene.points = b"".join(
+                struct.pack("<9f4B", 0., 0., z, 1., 0., 0., 1., 0., 1e-8,
+                            120, 120, 120, alpha)
+                for z, alpha in [(background_z, 255), (1., 240)])
+            scene.detail = 100
+            canvas.set_scene(scene, self.texture)
+            values = []
+            for i in [*range(17), *range(15, -1, -1)]:
+                canvas.mouse = (i / 16, 0.)
+                frame = canvas.grabFramebuffer()
+                values.append(frame.pixelColor(frame.width()//2, frame.height()//2).red())
+            self.assertEqual(canvas.gl.glGetError(), 0)
+            self.assertEqual(values, values[::-1])
+            return values[:17]
+
+        flat = sweep(1.)
+        mixed = sweep(4.)
+        self.assertAlmostEqual(flat[0], mixed[0], delta=1)
+        self.assertLessEqual(max(flat) - min(flat), 10)
+        self.assertLess(mixed[-1], flat[-1] - 10)
+        for a, b in zip(mixed, mixed[1:]):
+            self.assertLessEqual(abs(a - b), 5)
+            self.assertLessEqual(b, a + 1)

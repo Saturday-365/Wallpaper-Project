@@ -58,7 +58,12 @@ function depthFixture(available = true, complete = true) {
         activeTexture(unit) { stats.unit = unit; },
         bindTexture(_, texture) { assert.equal(stats.unit, 1); stats.texture = texture; },
         bindFramebuffer(_, target) { stats.bound = target; },
-        texStorage2D() {}, texParameteri() {}, framebufferTexture2D() {},
+        RGBA16F: 0x881A,
+        texStorage2D(_, levels, format) {
+            assert.equal(levels, 1);
+            assert.equal(format, gl.RGBA16F);
+        },
+        texParameteri() {}, framebufferTexture2D() {},
         getError: () => 0, checkFramebufferStatus: () => complete,
         deleteFramebuffer() { stats.freed++; },
         deleteTexture() { stats.texture = null; stats.freed++; },

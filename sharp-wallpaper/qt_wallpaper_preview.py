@@ -258,7 +258,7 @@ class SceneCanvas(QOpenGLWidget):
             width, height = camera["width"], camera["height"]
             ratio = min(1., 2048 / max(width, height), math.sqrt(camera["maxPixels"] / (width * height)))
             fmt = QOpenGLFramebufferObjectFormat()
-            fmt.setInternalTextureFormat(0x822F)  # RG16F
+            fmt.setInternalTextureFormat(0x881A)  # RGBA16F，含逆深度平方
             self.reference = QOpenGLFramebufferObject(max(1, int(width * ratio)), max(1, int(height * ratio)), fmt)
             self.reference_smoothing = None
         if self.reference_smoothing != self.smoothing:
@@ -451,7 +451,7 @@ class PreviewPage(QWidget):
         self.detail = QSlider(Qt.Orientation.Horizontal)
         self.detail.setAccessibleName("原图纹理")
         self.detail.setRange(0, 100)
-        self.detail.setToolTip("仅在原视角可见的位置融合照片，减少轮廓重影。设为 0 可关闭原图纹理。")
+        self.detail.setToolTip("侧移时自动减弱前后景交界处的纹理，减少重影。设为 0 可关闭原图纹理。")
         self.detail.valueChanged.connect(self.adjust_detail)
         controls.addWidget(self.detail)
         self.set_motion_controls(False)

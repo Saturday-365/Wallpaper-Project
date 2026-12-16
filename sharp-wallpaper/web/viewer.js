@@ -140,7 +140,8 @@ function createReferenceDepth(gl, camera, maxPixels) {
             target = gl.createFramebuffer();
             if (texture && target) {
                 gl.bindTexture(gl.TEXTURE_2D, texture);
-                gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16F, w, h);
+                // 逆深度、覆盖率和逆深度平方共用一次预绘。
+                gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
