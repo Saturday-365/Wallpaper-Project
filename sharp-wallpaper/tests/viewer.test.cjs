@@ -1,4 +1,4 @@
-// 仅模拟缓冲区生命周期，实际着色器需另用 WebGL 2 验证。
+// 模拟播放器属性和纹理生命周期，实际着色器需另用 WebGL 2 验证。
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -108,7 +108,13 @@ test('深度缓冲不可用时停止重试，恢复默认纹理单元和画布',
 test('异步纹理只上传一次，切回静态后不接受过期结果', () => {
     const images = [];
     let uploads = 0, releases = 0, frames = 0;
-    context.Image = class { constructor() { images.push(this); } };
+    context.Image = class {
+        constructor() {
+            this.width = 4096;
+            this.height = 2304;
+            images.push(this);
+        }
+    };
     const gl = {
         getParameter: () => 4096,
         createTexture: () => ({}),
@@ -128,8 +134,15 @@ test('异步纹理只上传一次，切回静态后不接受过期结果', () =>
     images[1].onload();
     sampler.setEnabled(true);
     assert.equal(sampler.ready(), true);
+    // 缩小使用两个方向中较大的比例，放大仍使用第 0 层。
+    assert.equal(sampler.lod(1024, 576), 2);
+    assert.equal(sampler.lod(2048, 576), 2);
+    assert.equal(sampler.lod(1024, 1152), 2);
+    assert.equal(sampler.lod(8192, 4608), 0);
+    assert.equal(sampler.lod(3072, 1728), Math.log2(4/3));
     sampler.setEnabled(false);
     assert.equal(sampler.ready(), false);
+    assert.equal(sampler.lod(1024, 576), 0);
     assert.deepEqual([images.length, uploads, frames, releases], [2, 1, 1, 1]);
 });
 

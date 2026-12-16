@@ -185,6 +185,7 @@ function createReferenceDepth(gl, camera, maxPixels) {
 // 仅在需要时解码并上传原图纹理。异步回调必须属于当前这次加载。
 function createPhotoSampler(gl, source, redraw) {
     let texture, pending, failed = false;
+    let width, height;
     function setEnabled(enabled) {
         if (!enabled) {
             if (pending) pending.onload = pending.onerror = null;
@@ -216,11 +217,17 @@ function createPhotoSampler(gl, source, redraw) {
                 setEnabled(false);
                 return;
             }
+            width = image.width;
+            height = image.height;
             redraw();
         };
         image.src = source;
     }
-    return {setEnabled, ready: () => !!texture};
+    // 按整张照片在画布上的投影尺寸选取缩略层，所有高斯共用同一层级。
+    function lod(projectedWidth, projectedHeight) {
+        return texture ? Math.log2(Math.max(1, width/projectedWidth, height/projectedHeight)) : 0;
+    }
+    return {setEnabled, lod, ready: () => !!texture};
 }
 
 function loadSharpScene(camera, byteLength, chunks) {
@@ -252,7 +259,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail',
-            'nearDepth','depthPass','referenceDepth','frameOffset'].map(
+            'nearDepth','depthPass','referenceDepth','frameOffset','photoLod'].map(
             key => [key, gl.getUniformLocation(program, key)]));
         gl.uniform1i(uniforms.referenceDepth, 1);
         gl.uniform1f(uniforms.nearDepth, camera.nearDepth);
@@ -281,6 +288,7 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.uniform2f(uniforms.sampleStep, sx*camera.width/768, sy*camera.height/768);
             gl.uniform1f(uniforms.smoothing, smoothing);
             gl.uniform1f(uniforms.detail, weight);
+            if (weight > 0) gl.uniform1f(uniforms.photoLod, sampler.lod(sx*camera.width, sy*camera.height));
             gl.uniform2f(uniforms.focal, sx*camera.fx, sy*camera.fy);
             gl.uniform2f(uniforms.principal, w/2+sx*(camera.cx-camera.width/2), h/2+sy*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, depthPass ? 0 : eyeX*camera.nearDepth*0.026,

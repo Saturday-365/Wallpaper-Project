@@ -8,19 +8,23 @@ uniform sampler2D photo;
 uniform highp sampler2D referenceDepth;
 uniform bool depthPass;
 uniform float detail;
-uniform vec2 sampleStep;
+uniform float photoLod;
 
 float textureConfidence(vec2 uv, float colorError, out float stability) {
     // 逆深度及其平方按相同覆盖率混合，双线性取样同时考虑相邻像素。
     vec3 ref = textureLod(referenceDepth, vec2(uv.x, 1. - uv.y), 0.).rgb;
     vec2 moments = ref.rb / max(ref.g, .001);
     float mean = moments.x;
-    float spread = sqrt(max(0., moments.y - mean * mean));
     float gap = abs(depthMotion.x - mean) * depthMotion.y;
+    float visible = (1. - smoothstep(0., 2., gap)) * smoothstep(.01, .15, ref.g);
+    if (visible <= 0.) {
+        stability = 0.;
+        return 0.;
+    }
+    float spread = sqrt(max(0., moments.y - mean * mean));
     // 抑制半精度取整产生的微小波动。只有前后景在屏幕上分离时才减弱纹理。
     float mixedDepth = smoothstep(.06, .22, spread / max(mean, .001));
     float separation = smoothstep(0., 4., spread * depthMotion.y);
-    float visible = (1. - smoothstep(0., 2., gap)) * smoothstep(.01, .15, ref.g);
     // 深度稳定且对齐时，保留原片中高斯颜色没有记录的细节。
     float risk = max(mixedDepth, smoothstep(0., 1., gap));
     stability = 1. - risk;
@@ -29,15 +33,15 @@ float textureConfidence(vec2 uv, float colorError, out float stability) {
 }
 
 vec3 blendPhoto(vec3 paint) {
-    vec2 ratio = vec2(textureSize(photo, 0)) / (sampleStep * 768.);
-    float lod = max(0., log2(max(ratio.x, ratio.y)));
-    vec3 source = textureLod(photo, photoUV, lod).rgb;
+    vec3 source = textureLod(photo, photoUV, photoLod).rgb;
     vec3 diff = abs(paint - source);
     float stability;
     float confidence = textureConfidence(photoUV, max(diff.r, max(diff.g, diff.b)), stability);
+    // 稳定度为零时亮度增益恒为 1，直接混合原色即可。
+    if (stability <= 0.) return mix(paint, source, confidence * detail);
 
     // 利用已有的缩略层分离亮度细节，保留原片的色彩，不放大彩色噪点。
-    vec3 coarse = textureLod(photo, photoUV, lod + 1.1).rgb;
+    vec3 coarse = textureLod(photo, photoUV, photoLod + 1.1).rgb;
     float high = dot(source - coarse, vec3(.299, .587, .114));
     vec3 base = source - high;
     // 压低微弱波动，只增强中等对比度的纹理，避开强边缘和前后景交界。

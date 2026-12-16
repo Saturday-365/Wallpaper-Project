@@ -127,6 +127,31 @@ class TextureDepthTest(unittest.TestCase):
         canvas.framing = 50
         self.assertEqual(canvas.grabFramebuffer(), centered)
 
+    def test_minified_photo_uses_uploaded_texture_size(self):
+        canvas = self.canvas
+        scene = overlap_scene()
+        scene.detail = 100
+        # 纹理是场景宽高的四倍。每两个像素一黑一白，缩小时应混合为灰色。
+        photo = QImage(1024, 512, QImage.Format.Format_RGB32)
+        photo.fill(Qt.GlobalColor.black)
+        with QPainter(photo) as painter:
+            for x in range(0, photo.width(), 2):
+                painter.fillRect(x, 0, 1, photo.height(), Qt.GlobalColor.white)
+        gray = QImage(photo.size(), photo.format())
+        gray.fill(QColor(128, 128, 128))
+        for width, height in [(256, 128), (128, 128), (128, 64)]:
+            canvas.resize(width, height)
+            # 用同一场景绘制灰色对照，扣除高斯透明度和背景对像素的影响。
+            canvas.set_scene(scene, gray)
+            expected = canvas.grabFramebuffer()
+            canvas.set_scene(scene, photo)
+            image = canvas.grabFramebuffer()
+            self.assertEqual(canvas.gl.glGetError(), 0)
+            self.assertIsNotNone(canvas.reference)
+            y = image.height()//2
+            for x in range(image.width()//2 - 16, image.width()//2 + 16):
+                self.assertAlmostEqual(image.pixelColor(x, y).red(), expected.pixelColor(x, y).red(), delta=2)
+
     def test_luminance_band_preserves_color_and_limits_contrast(self):
         # 不同幅度的条纹共用相同底色。中心区域只覆盖深度稳定的远景。
         canvas = self.canvas

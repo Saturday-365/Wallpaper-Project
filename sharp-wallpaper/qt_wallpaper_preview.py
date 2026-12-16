@@ -193,7 +193,7 @@ class SceneCanvas(QOpenGLWidget):
         self.program.setAttributeBuffer(4, 0x1406, 0, 2)
         self.uniforms = {name: self.program.uniformLocation(name)
                          for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing",
-                                      "detail", "nearDepth", "depthPass", "referenceDepth", "frameOffset")}
+                                      "detail", "nearDepth", "depthPass", "referenceDepth", "frameOffset", "photoLod")}
         self.gl.glUniform1i(self.uniforms["referenceDepth"], 1)
         self.vao.release()
         self.ready = True
@@ -377,6 +377,11 @@ class SceneCanvas(QOpenGLWidget):
         gl.glUniform1i(self.uniforms["depthPass"], int(depth_pass))
         gl.glUniform2f(self.uniforms["frameOffset"], dx, dy)
         gl.glUniform1f(self.uniforms["detail"], detail)
+        if detail:
+            # 取景只改变位置，缩略层级取决于实际上传的纹理和整张照片的投影尺寸。
+            ratio = max(1., self.photo_texture.width() / (sx * camera["width"]),
+                        self.photo_texture.height() / (sy * camera["height"]))
+            gl.glUniform1f(self.uniforms["photoLod"], math.log2(ratio))
         gl.glUniform2f(self.uniforms["viewport"], w, h)
         # 与网页播放器保持一致，使用 SHARP 每层 768 × 768 的采样间距。
         gl.glUniform2f(self.uniforms["sampleStep"], sx * camera["width"] / 768, sy * camera["height"] / 768)

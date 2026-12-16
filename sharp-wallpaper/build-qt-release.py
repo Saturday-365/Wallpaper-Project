@@ -13,7 +13,7 @@ import tempfile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "1.5.3"
+VERSION = "1.5.4"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
