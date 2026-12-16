@@ -4,8 +4,8 @@ import math
 from pathlib import Path
 import struct
 
-from PySide6.QtCore import QRectF, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QImage, QPainter, QSurfaceFormat
+from PySide6.QtCore import QRectF, QSize, QSizeF, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QSurfaceFormat
 from PySide6.QtOpenGL import (
     QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat,
     QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject,
@@ -43,6 +43,52 @@ class SceneLoader(QThread):
             self.error = f"无法读取作品：{exc}"
 
 
+class PreviewBorder(QWidget):
+    """在两个画布上方统一绘制留边和圆角，避免 OpenGL 覆盖样式表圆角。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        frame = QRectF(self.rect())
+        picture = QRectF(self.parentWidget().viewport.geometry())
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for rect, color in ((picture, QColor("#202a24")), (frame, self.palette().window())):
+                outside = QPainterPath()
+                outside.addRect(frame)
+                outside.addRoundedRect(rect, 6, 6)
+                painter.fillPath(outside, color)
+
+
+class PreviewArea(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.viewport = QWidget(self)
+        self.stack = QStackedLayout(self.viewport)
+        self.border = PreviewBorder(self)
+        self.source_size = QSize()
+
+    def set_source_size(self, size):
+        self.source_size = size
+        self.fit_viewport()
+
+    def resizeEvent(self, event):
+        self.border.setGeometry(self.rect())
+        self.fit_viewport()
+
+    def fit_viewport(self):
+        # 只缩放实际画布，留边不参与相机投影和鼠标视差计算。
+        target = self.rect()
+        if not self.source_size.isEmpty():
+            size = QSizeF(self.source_size).scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio).toSize()
+            target.setSize(size.expandedTo(QSize(1, 1)))
+            target.moveCenter(self.rect().center())
+        self.viewport.setGeometry(target)
+        self.border.update()
+
+
 class PhotoCanvas(QWidget):
     def __init__(self):
         super().__init__()
@@ -61,8 +107,9 @@ class PhotoCanvas(QWidget):
         pixels = self.size() * self.devicePixelRatioF()
         key = (self.image.cacheKey(), pixels)
         if key != self._preview_key:
-            if pixels.width() < self.image.width() and pixels.height() < self.image.height():
-                self._preview = self.image.scaled(pixels, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            if pixels.width() < self.image.width() or pixels.height() < self.image.height():
+                # 外层已按原比例确定画布，直接对齐物理像素，避免二次取整造成白边。
+                self._preview = self.image.scaled(pixels, Qt.AspectRatioMode.IgnoreAspectRatio,
                                                   Qt.TransformationMode.SmoothTransformation)
             else:
                 self._preview = self.image
@@ -73,13 +120,9 @@ class PhotoCanvas(QWidget):
         if self.image.isNull() or self.size().isEmpty():
             return
         photo = self._scaled_photo()
-        # 对齐网页的 object-fit: cover，保持原比例居中填满窗口。
-        scale = min(photo.width() / self.width(), photo.height() / self.height())
-        source = QRectF(0, 0, self.width() * scale, self.height() * scale)
-        source.moveCenter(QRectF(photo.rect()).center())
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawImage(QRectF(self.rect()), photo, source)
+            painter.drawImage(self.rect(), photo)
 
 
 class SceneCanvas(QOpenGLWidget):
@@ -226,7 +269,7 @@ class SceneCanvas(QOpenGLWidget):
         screen_w = max(1, round(self.width() * self.devicePixelRatioF()))
         screen_h = max(1, round(self.height() * self.devicePixelRatioF()))
         camera = self.scene.camera
-        # 先按作品的像素上限渲染，再铺满左侧预览区域，与网页播放器一致。
+        # 在等比画布内按作品的像素上限渲染。
         ratio = min(1., math.sqrt(camera["maxPixels"] / (screen_w * screen_h)))
         w, h = max(1, int(screen_w * ratio)), max(1, int(screen_h * ratio))
         if not self.bind_target(w, h, ratio < 1):
@@ -288,12 +331,13 @@ class PreviewPage(QWidget):
         body = QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body, 1)
-        self.stack = QStackedLayout()
-        body.addLayout(self.stack, 1)
+        self.area = PreviewArea()
+        body.addWidget(self.area, 1)
+        self.stack = self.area.stack
         self.empty = QLabel("选择一个已导出的空间壁纸项目")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
-        self.empty.setStyleSheet("background:#202a24; color:#e6eee7; border-radius:6px;")
+        self.empty.setStyleSheet("background:#202a24; color:#e6eee7;")
         self.stack.addWidget(self.empty)
         self.photo = PhotoCanvas()
         self.stack.addWidget(self.photo)
@@ -413,7 +457,7 @@ class PreviewPage(QWidget):
         self.static.setEnabled(not job.original.isNull())
         self.static.setToolTip("此作品缺少可用的静态原图，请用新版本重新导出。" if job.original.isNull() else "")
         self.motion.setChecked(True)
-        self.stack.setCurrentWidget(self.canvas)
+        self.show_preview(self.canvas)
         camera = scene.camera
         self.details.setText(f"{scene.title}\n\n场景尺寸　{camera['width']} × {camera['height']}\n"
                              f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}")
@@ -427,6 +471,17 @@ class PreviewPage(QWidget):
         self.status.setText(f"当前作品　{self.loaded}")
         QTimer.singleShot(0, self.check_context)
 
+    def show_preview(self, current):
+        if current is self.photo:
+            size = self.photo.image.size()
+        elif current is self.canvas:
+            camera = self.canvas.scene.camera
+            size = QSize(camera["width"], camera["height"])
+        else:
+            size = QSize()
+        self.area.set_source_size(size)
+        self.stack.setCurrentWidget(current)
+
     def check_context(self):
         if self.canvas.isVisible() and not self.canvas.isValid():
             self.display_error("预览需要 OpenGL 3.3，请检查显卡驱动。")
@@ -435,11 +490,11 @@ class PreviewPage(QWidget):
         self.empty.setText(message)
         self.motion.setEnabled(False)
         if not self.static.isChecked():
-            self.stack.setCurrentWidget(self.empty)
+            self.show_preview(self.empty)
             self.set_motion_controls(False)
 
     def switch_mode(self, still):
-        self.stack.setCurrentWidget(self.photo if still else self.canvas)
+        self.show_preview(self.photo if still else self.canvas)
         self.set_motion_controls(not still)
 
     def set_motion_controls(self, enabled):

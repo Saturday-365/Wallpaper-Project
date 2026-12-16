@@ -5,11 +5,12 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qt_wallpaper_preview import PhotoCanvas
+from qt_wallpaper_preview import PhotoCanvas, PreviewArea
 
 
 class StaticPreviewTest(unittest.TestCase):
@@ -19,7 +20,9 @@ class StaticPreviewTest(unittest.TestCase):
 
     def setUp(self):
         self.canvas = PhotoCanvas()
-        self.addCleanup(self.canvas.close)
+        self.area = PreviewArea()
+        self.addCleanup(self.area.close)
+        self.area.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
 
     def test_stripes_are_averaged_at_preview_size(self):
         # 每四列一半黑、一半白，直接取中心两列会得到全白。
@@ -56,8 +59,15 @@ class StaticPreviewTest(unittest.TestCase):
             self.canvas.set_image(QImage())
             self.assertTrue(self.canvas._preview.isNull())
 
-    def test_cover_is_centered_for_landscape_and_portrait(self):
-        self.canvas.resize(80, 80)
+    def show_area(self):
+        area = self.area
+        area.stack.addWidget(self.canvas)
+        area.resize(240, 240)
+        area.show()
+        return area
+
+    def test_entire_photo_visible_for_landscape_and_portrait(self):
+        area = self.show_area()
         for width, height in [(1200, 400), (400, 1200), (60, 20)]:
             with self.subTest(width=width, height=height):
                 image = QImage(width, height, QImage.Format.Format_RGB32)
@@ -66,7 +76,33 @@ class StaticPreviewTest(unittest.TestCase):
                 with QPainter(image) as painter:
                     painter.fillRect((width-side)//2, (height-side)//2, side, side, QColor("green"))
                 self.canvas.set_image(image)
-                rendered = self.canvas.grab().toImage()
-                for x, y in [(0.1, 0.1), (0.5, 0.5), (0.9, 0.9)]:
+                area.set_source_size(image.size())
+                self.assertEqual(self.canvas.size(), QSize(240, 80) if width > height else QSize(80, 240))
+                self.assertEqual(area.viewport.geometry().center(), area.rect().center())
+                rendered = area.grab().toImage()
+                for fraction, expected in [(0.1, "red"), (0.5, "green"), (0.9, "red")]:
+                    x, y = (fraction, 0.5) if width > height else (0.5, fraction)
                     color = rendered.pixelColor(int(rendered.width()*x), int(rendered.height()*y))
-                    self.assertEqual(color, QColor("green"))
+                    self.assertEqual(color, QColor(expected))
+
+    def test_resize_preserves_ratio_and_rounded_corners(self):
+        area = self.show_area()
+        photo = QImage(1600, 900, QImage.Format.Format_RGB32)
+        photo.fill(QColor("red"))
+        self.canvas.set_image(photo)
+        area.set_source_size(photo.size())
+        for width, height, expected in [(320, 240, (320, 180)), (400, 180, (320, 180)),
+                                        (320, 180, (320, 180)), (702, 510, (702, 395))]:
+            with self.subTest(width=width, height=height):
+                area.resize(width, height)
+                rendered = area.grab().toImage()
+                viewport = area.viewport.geometry()
+                self.assertEqual(viewport.size(), QSize(*expected))
+                self.assertEqual(rendered.pixelColor(0, 0), area.palette().window().color())
+                self.assertIs(area.childAt(viewport.center()), self.canvas)
+                if viewport != area.rect():
+                    self.assertEqual(rendered.pixelColor(10, 10), QColor("#202a24"))
+                    corner = viewport.topLeft() * rendered.devicePixelRatio()
+                    self.assertNotEqual(rendered.pixelColor(corner), QColor("red"))
+        area.set_source_size(QSize())
+        self.assertEqual(area.viewport.geometry(), area.rect())
