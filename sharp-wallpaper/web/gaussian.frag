@@ -10,7 +10,7 @@ uniform bool depthPass;
 uniform float detail;
 uniform vec2 sampleStep;
 
-float textureConfidence(vec2 uv, float colorError) {
+float textureConfidence(vec2 uv, float colorError, out float stability) {
     // 逆深度及其平方按相同覆盖率混合，双线性取样同时考虑相邻像素。
     vec3 ref = textureLod(referenceDepth, vec2(uv.x, 1. - uv.y), 0.).rgb;
     vec2 moments = ref.rb / max(ref.g, .001);
@@ -23,8 +23,29 @@ float textureConfidence(vec2 uv, float colorError) {
     float visible = (1. - smoothstep(0., 2., gap)) * smoothstep(.01, .15, ref.g);
     // 深度稳定且对齐时，保留原片中高斯颜色没有记录的细节。
     float risk = max(mixedDepth, smoothstep(0., 1., gap));
+    stability = 1. - risk;
     float colorPenalty = motionWeight * smoothstep(.08, .34, colorError) * mix(.5, 1., risk);
     return visible * (1. - .85 * mixedDepth * separation) * (1. - colorPenalty);
+}
+
+vec3 blendPhoto(vec3 paint) {
+    vec2 ratio = vec2(textureSize(photo, 0)) / (sampleStep * 768.);
+    float lod = max(0., log2(max(ratio.x, ratio.y)));
+    vec3 source = textureLod(photo, photoUV, lod).rgb;
+    vec3 diff = abs(paint - source);
+    float stability;
+    float confidence = textureConfidence(photoUV, max(diff.r, max(diff.g, diff.b)), stability);
+
+    // 利用已有的缩略层分离亮度细节，保留原片的色彩，不放大彩色噪点。
+    vec3 coarse = textureLod(photo, photoUV, lod + 1.1).rgb;
+    float high = dot(source - coarse, vec3(.299, .587, .114));
+    vec3 base = source - high;
+    // 压低微弱波动，只增强中等对比度的纹理，避开强边缘和前后景交界。
+    float signal = smoothstep(.012, .05, abs(high));
+    float boost = .55 * signal * (1. - smoothstep(.075, .18, abs(high)));
+    float gain = mix(1., mix(.58, 1., signal) + boost, stability);
+    vec3 enhanced = clamp(base + high * gain, 0., 1.);
+    return mix(paint, enhanced, confidence * detail);
 }
 
 void main() {
@@ -39,11 +60,7 @@ void main() {
     }
     vec3 paint = tint.rgb;
     if (detail > 0. && all(greaterThanEqual(photoUV, vec2(0.))) && all(lessThanEqual(photoUV, vec2(1.)))) {
-        vec2 ratio = vec2(textureSize(photo, 0)) / (sampleStep * 768.);
-        vec3 source = textureLod(photo, photoUV, log2(max(ratio.x, ratio.y))).rgb;
-        vec3 diff = abs(paint - source);
-        float error = max(diff.r, max(diff.g, diff.b));
-        paint = mix(paint, source, textureConfidence(photoUV, error) * detail);
+        paint = blendPhoto(paint);
     }
     result = vec4(paint, alpha);
 }

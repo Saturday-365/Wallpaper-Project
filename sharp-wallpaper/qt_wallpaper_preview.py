@@ -497,7 +497,7 @@ class PreviewPage(QWidget):
         self.detail = QSlider(Qt.Orientation.Horizontal)
         self.detail.setAccessibleName("原图纹理")
         self.detail.setRange(0, 100)
-        self.detail.setToolTip("侧移时自动减弱前后景交界处的纹理，减少重影。设为 0 可关闭原图纹理。")
+        self.detail.setToolTip("保留原片细节，减弱平坦区域的颗粒和轮廓重影。设为 0 可关闭原图纹理。")
         self.detail.valueChanged.connect(self.adjust_detail)
         controls.addWidget(self.detail)
         self.set_motion_controls(False)

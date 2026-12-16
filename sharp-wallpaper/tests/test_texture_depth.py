@@ -6,7 +6,7 @@ import sys
 import unittest
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -126,3 +126,32 @@ class TextureDepthTest(unittest.TestCase):
         self.assertEqual(canvas.reference.texture(), ref_id)
         canvas.framing = 50
         self.assertEqual(canvas.grabFramebuffer(), centered)
+
+    def test_luminance_band_preserves_color_and_limits_contrast(self):
+        # 不同幅度的条纹共用相同底色。中心区域只覆盖深度稳定的远景。
+        canvas = self.canvas
+        # 让实际像素接近 1:1，避免高分屏上画布上限触发第二次滤波。
+        dpr = canvas.devicePixelRatioF()
+        canvas.resize(int(256 / dpr), int(128 / dpr))
+        scene = overlap_scene()
+        scene.detail = 100
+
+        def stripe(amplitude):
+            with QPainter(self.texture) as painter:
+                for x in range(self.texture.width()):
+                    step = amplitude if x % 2 else -amplitude
+                    painter.fillRect(x, 0, 1, self.texture.height(), QColor(150+step, 130+step, 110+step))
+            canvas.set_scene(scene, self.texture)
+            frame = canvas.grabFramebuffer()
+            self.assertEqual(canvas.gl.glGetError(), 0)
+            row = [frame.pixelColor(x, frame.height()//2)
+                   for x in range(frame.width()//2-18, frame.width()//2+18)]
+            for pixel in row:
+                self.assertAlmostEqual(pixel.red() - pixel.green(), 20, delta=1)
+                self.assertAlmostEqual(pixel.green() - pixel.blue(), 20, delta=1)
+            return max(p.green() for p in row) - min(p.green() for p in row)
+
+        self.assertLessEqual(stripe(0), 1)
+        self.assertLess(stripe(3), 6)
+        self.assertGreater(stripe(16), 32)
+        self.assertLessEqual(stripe(70), 141)
