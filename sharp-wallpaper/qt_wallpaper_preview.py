@@ -12,12 +12,13 @@ from PySide6.QtOpenGL import (
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QRadioButton, QSlider, QStackedLayout,
+    QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QPushButton, QSlider, QStackedLayout,
     QVBoxLayout, QWidget,
 )
 
 from export_wallpaper import APP_DIR
 from preview_scene import load_scene
+from qt_design import CANVAS, Inspector, paint_welcome
 
 
 class SceneLoader(QThread):
@@ -55,10 +56,11 @@ class PreviewBorder(QWidget):
         picture = QRectF(self.parentWidget().viewport.geometry())
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            for rect, color in ((picture, QColor("#202a24")), (frame, self.palette().window())):
+            for rect, color in ((picture, QColor(CANVAS)), (frame, self.palette().window())):
                 outside = QPainterPath()
-                outside.addRect(frame)
-                outside.addRoundedRect(rect, 6, 6)
+                # 在分数缩放下覆盖边缘的半个物理像素，避免圆角外侧漏出细线。
+                outside.addRect(frame.adjusted(-1, -1, 1, 1))
+                outside.addRoundedRect(rect, 14, 14)
                 painter.fillPath(outside, color)
 
 
@@ -393,6 +395,22 @@ class SceneCanvas(QOpenGLWidget):
         gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
 
 
+class EmptyPreview(QPushButton):
+    def __init__(self):
+        super().__init__("点击选择已导出的壁纸")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            if self.text() == "点击选择已导出的壁纸":
+                paint_welcome(painter, self.rect(), self.text(), "支持项目文件和 ZIP 压缩包", self.hasFocus())
+            else:
+                painter.fillRect(self.rect(), QColor(CANVAS))
+                painter.setPen(Qt.GlobalColor.white)
+                painter.drawText(self.rect().adjusted(20, 20, -20, -20),
+                                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.text())
+
+
 class PreviewPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -408,7 +426,9 @@ class PreviewPage(QWidget):
         heading.setObjectName("heading")
         header.addWidget(heading)
         header.addStretch()
-        self.screen_mode = QCheckBox("按屏幕比例预览")
+        self.screen_mode = QPushButton("按屏幕比例预览")
+        self.screen_mode.setCheckable(True)
+        self.screen_mode.setObjectName("mode")
         self.screen_mode.setToolTip("按工作台所在显示器的宽高比取景。取消勾选可查看完整作品。")
         self.screen_mode.setEnabled(False)
         header.addWidget(self.screen_mode)
@@ -439,42 +459,44 @@ class PreviewPage(QWidget):
         self.area = PreviewArea()
         body.addWidget(self.area, 1)
         self.stack = self.area.stack
-        self.empty = QLabel("选择一个已导出的空间壁纸项目")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty.setWordWrap(True)
-        self.empty.setStyleSheet("background:#202a24; color:#e6eee7;")
+        self.empty = EmptyPreview()
+        self.empty.clicked.connect(self.pick_file)
         self.stack.addWidget(self.empty)
         self.photo = PhotoCanvas()
         self.stack.addWidget(self.photo)
-        panel = QFrame()
-        panel.setObjectName("panel")
-        panel.setFixedWidth(298)
+        panel = Inspector()
         body.addWidget(panel)
-        controls = QVBoxLayout(panel)
-        controls.setContentsMargins(16, 18, 16, 18)
+        controls = panel.controls
+        controls.setSpacing(6)
         section = QLabel("选择作品")
         section.setObjectName("section")
         controls.addWidget(section)
         self.file = QPushButton("选择项目文件或 ZIP…")
         self.folder = QPushButton("选择项目文件夹…")
         self.last = QPushButton("预览上次导出")
+        self.file.setObjectName("soft")
         self.file.clicked.connect(self.pick_file)
         self.folder.clicked.connect(self.pick_folder)
         self.last.clicked.connect(lambda: self.open_project(self.latest))
         for button in (self.file, self.folder, self.last):
             controls.addWidget(button)
-        controls.addSpacing(14)
         section = QLabel("作品参数")
         section.setObjectName("section")
         controls.addWidget(section)
         self.details = QLabel("尚未载入作品")
         self.details.setTextFormat(Qt.TextFormat.PlainText)
         self.details.setWordWrap(True)
+        self.details.setObjectName("muted")
         controls.addWidget(self.details)
-        controls.addSpacing(14)
+        controls.addSpacing(6)
         modes = QHBoxLayout()
-        self.motion = QRadioButton("视差动画")
-        self.static = QRadioButton("静态原图")
+        self.motion = QPushButton("视差动画")
+        self.static = QPushButton("静态原图")
+        self.modes = QButtonGroup(self)
+        for button in (self.motion, self.static):
+            button.setCheckable(True)
+            button.setObjectName("mode")
+            self.modes.addButton(button)
         self.motion.setChecked(True)
         self.motion.setEnabled(False)
         self.static.setEnabled(False)
@@ -482,33 +504,39 @@ class PreviewPage(QWidget):
         modes.addWidget(self.motion)
         modes.addWidget(self.static)
         controls.addLayout(modes)
-        self.strength_label = QLabel("鼠标视差强度")
-        controls.addWidget(self.strength_label)
-        self.strength = QSlider(Qt.Orientation.Horizontal)
-        self.strength.setAccessibleName("鼠标视差强度")
-        self.strength.setRange(0, 100)
-        self.strength.valueChanged.connect(self.adjust_strength)
-        controls.addWidget(self.strength)
-        self.smoothing_label = QLabel("颗粒抑制")
-        controls.addWidget(self.smoothing_label)
-        self.smoothing = QSlider(Qt.Orientation.Horizontal)
-        self.smoothing.setAccessibleName("颗粒抑制")
+        self.values = {}
+
+        def parameter(title, change):
+            row = QHBoxLayout()
+            name = QLabel(title)
+            value = QLabel("—")
+            value.setObjectName("value")
+            row.addWidget(name)
+            row.addStretch()
+            row.addWidget(value)
+            controls.addLayout(row)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setAccessibleName(title)
+            slider.setRange(0, 100)
+            slider.valueChanged.connect(change)
+            controls.addWidget(slider)
+            self.values[slider] = value
+            return name, slider
+
+        self.strength_label, self.strength = parameter("鼠标视差强度", self.adjust_strength)
+        self.smoothing_label, self.smoothing = parameter("颗粒抑制", self.adjust_smoothing)
         self.smoothing.setToolTip("数值越高，画面越柔和。与原图纹理同时设为 0 可对照旧版效果。")
-        self.smoothing.setRange(0, 100)
-        self.smoothing.valueChanged.connect(self.adjust_smoothing)
-        controls.addWidget(self.smoothing)
-        self.detail_label = QLabel("原图纹理")
-        controls.addWidget(self.detail_label)
-        self.detail = QSlider(Qt.Orientation.Horizontal)
-        self.detail.setAccessibleName("原图纹理")
-        self.detail.setRange(0, 100)
+        self.detail_label, self.detail = parameter("原图纹理", self.adjust_detail)
         self.detail.setToolTip("保留原片细节，减弱平坦区域的颗粒和轮廓重影。设为 0 可关闭原图纹理。")
-        self.detail.valueChanged.connect(self.adjust_detail)
-        controls.addWidget(self.detail)
+        self.restore = QPushButton("恢复作品参数")
+        self.restore.setToolTip("恢复文件中的视差、颗粒抑制、原图纹理与显示区域。")
+        self.restore.clicked.connect(self.restore_parameters)
+        panel.layout().addWidget(self.restore)
         self.set_motion_controls(False)
         controls.addStretch()
         self.status = QLabel("移动预览区域内的鼠标可查看视差效果。")
         self.status.setWordWrap(True)
+        self.status.setObjectName("muted")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         self.set_latest(None)
@@ -535,7 +563,7 @@ class PreviewPage(QWidget):
         self.pending_latest = False
         self.job = SceneLoader(path, self)
         self.job.finished.connect(self.finish_load)
-        for button in (self.file, self.folder, self.last):
+        for button in (self.file, self.folder, self.last, self.empty):
             button.setEnabled(False)
         self.status.setText("正在读取空间场景…")
         self.job.start()
@@ -545,8 +573,13 @@ class PreviewPage(QWidget):
         self.job = None
         self.file.setEnabled(True)
         self.folder.setEnabled(True)
+        self.empty.setEnabled(True)
         self.set_latest(self.latest)
         job.deleteLater()
+        # 导出结束时可能仍在读取旧作品，等当前任务退出再切换。
+        if self.pending_latest and self.isVisible() and self.latest and self.latest.exists():
+            self.open_project(self.latest)
+            return
         if job.scene is None:
             self.status.setText(job.error)
             return
@@ -558,24 +591,30 @@ class PreviewPage(QWidget):
         scene = job.scene
         self.canvas.set_scene(scene, job.texture)
         self.photo.set_image(job.original)
-        self.framing.setValue(scene.framing)
         self.motion.setEnabled(True)
         self.static.setEnabled(not job.original.isNull())
         self.static.setToolTip("此作品缺少可用的静态原图，请用新版本重新导出。" if job.original.isNull() else "")
         self.motion.setChecked(True)
         self.show_preview(self.canvas)
         camera = scene.camera
-        self.details.setText(f"{scene.title}\n\n场景尺寸　{camera['width']} × {camera['height']}\n"
+        self.details.setToolTip(scene.title)
+        title = self.details.fontMetrics().elidedText(scene.title, Qt.TextElideMode.ElideMiddle, 274)
+        self.details.setText(f"{title}\n场景尺寸　{camera['width']} × {camera['height']}\n"
                              f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}")
         self.set_motion_controls(True)
+        self.restore_parameters()
+        self.status.setText(f"当前作品　{self.loaded}")
+        QTimer.singleShot(0, self.check_context)
+
+    def restore_parameters(self):
+        scene = self.canvas.scene
+        self.framing.setValue(scene.framing)
         self.strength.setValue(scene.strength)
         self.adjust_strength(scene.strength)
         self.smoothing.setValue(scene.smoothing)
         self.adjust_smoothing(scene.smoothing)
         self.detail.setValue(scene.detail)
         self.adjust_detail(scene.detail)
-        self.status.setText(f"当前作品　{self.loaded}")
-        QTimer.singleShot(0, self.check_context)
 
     def show_preview(self, current):
         if current is self.photo:
@@ -628,6 +667,7 @@ class PreviewPage(QWidget):
 
     def display_error(self, message):
         self.empty.setText(message)
+        self.empty.setAccessibleName(message + "，点击选择其他作品")
         self.motion.setEnabled(False)
         if not self.static.isChecked():
             self.show_preview(self.empty)
@@ -638,25 +678,27 @@ class PreviewPage(QWidget):
         self.set_motion_controls(not still)
 
     def set_motion_controls(self, enabled):
-        for widget in (self.strength_label, self.strength, self.smoothing_label, self.smoothing):
+        for widget in (self.strength_label, self.strength, self.smoothing_label, self.smoothing, self.restore):
             widget.setEnabled(enabled)
         for widget in (self.detail_label, self.detail):
             widget.setEnabled(enabled and not self.photo.image.isNull())
+        for slider, value in self.values.items():
+            value.setEnabled(slider.isEnabled())
 
     def adjust_detail(self, value):
-        self.detail_label.setText(f"原图纹理　{value}%")
+        self.values[self.detail].setText(f"{value}%")
         if self.canvas:
             self.canvas.detail = value
             self.canvas.update()
 
     def adjust_smoothing(self, value):
-        self.smoothing_label.setText(f"颗粒抑制　{value}%")
+        self.values[self.smoothing].setText(f"{value}%")
         if self.canvas:
             self.canvas.smoothing = value
             self.canvas.update()
 
     def adjust_strength(self, value):
-        self.strength_label.setText(f"鼠标视差强度　{value}%")
+        self.values[self.strength].setText(f"{value}%")
         if self.canvas:
             self.canvas.set_strength(value)
 

@@ -4,10 +4,10 @@ import sys
 from pathlib import Path
 import winreg
 
-from PySide6.QtCore import QProcess, Qt, QUrl
+from PySide6.QtCore import QProcess, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
 from qt_model_worker import CACHED, SIZE
@@ -21,7 +21,19 @@ def paragraph(text):
     return widget
 
 
+def card(layout):
+    panel = QFrame()
+    panel.setObjectName("panel")
+    layout.addWidget(panel)
+    body = QVBoxLayout(panel)
+    body.setContentsMargins(22, 18, 22, 18)
+    body.setSpacing(10)
+    return body
+
+
 class ModelPage(QWidget):
+    status_changed = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.model = None
@@ -31,8 +43,13 @@ class ModelPage(QWidget):
         self.job.readyReadStandardOutput.connect(self.read_lines)
         self.job.finished.connect(self.finished)
         self.job.errorOccurred.connect(self.failed_to_start)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        page = QVBoxLayout(self)
+        page.setContentsMargins(22, 16, 22, 18)
+        heading = QLabel("模型管理")
+        heading.setObjectName("heading")
+        page.addWidget(heading)
+        page.setSpacing(16)
+        layout = card(page)
         title = QLabel("SHARP 空间照片模型")
         title.setObjectName("section")
         layout.addWidget(title)
@@ -46,6 +63,7 @@ class ModelPage(QWidget):
         layout.addWidget(self.location)
         buttons = QHBoxLayout()
         self.action = QPushButton("下载模型")
+        self.action.setObjectName("primary")
         self.action.clicked.connect(self.toggle_download)
         self.recheck = QPushButton("重新检查")
         self.recheck.clicked.connect(lambda: self.start("check"))
@@ -53,7 +71,10 @@ class ModelPage(QWidget):
         buttons.addWidget(self.recheck)
         buttons.addStretch()
         layout.addLayout(buttons)
-        layout.addStretch()
+        notice = paragraph("SHARP 模型仅限非商业科学研究和学术开发，许可不包含产品开发。")
+        notice.setObjectName("muted")
+        page.addWidget(notice)
+        page.addStretch()
         self.start("check")
 
     def start(self, operation):
@@ -65,6 +86,7 @@ class ModelPage(QWidget):
         self.location.setText(f"下载位置　{CACHED}")
         self.recheck.setEnabled(False)
         downloading = operation == "download"
+        self.status_changed.emit("模型下载中" if downloading else "正在检查模型…")
         self.action.setText("暂停下载" if downloading else "下载模型")
         self.action.setEnabled(downloading)
         self.state.setText("正在连接苹果服务器…" if downloading else "正在检查本机模型…")
@@ -117,6 +139,7 @@ class ModelPage(QWidget):
 
     def idle(self):
         self.operation = None
+        self.status_changed.emit("模型已就绪" if self.model else "模型未就绪")
         if self.progress.maximum() == 0:
             self.progress.setRange(0, 100)
             self.progress.setValue(0)
@@ -151,25 +174,31 @@ class GuidePage(QWidget):
         super().__init__()
         self.exported = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setContentsMargins(22, 16, 22, 18)
+        layout.setSpacing(14)
+        title = QLabel("导入 Wallpaper Engine")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+
         def step(title, text):
+            body = card(layout)
             heading = QLabel(title)
             heading.setObjectName("section")
-            layout.addWidget(heading)
-            layout.addWidget(paragraph(text))
+            body.addWidget(heading)
+            body.addWidget(paragraph(text))
+            return body
 
-        step("1　找到导出的作品", "项目文件夹可直接使用。若导出的是 ZIP，请先全部解压，找到直接包含 project.json 的文件夹。")
+        first = step("1　找到导出的作品", "项目文件夹可直接使用。若导出的是 ZIP，请先全部解压，找到直接包含 project.json 的文件夹。")
         self.path_label = paragraph("")
-        layout.addWidget(self.path_label)
+        self.path_label.setObjectName("muted")
+        first.addWidget(self.path_label)
         self.open_button = QPushButton("打开导出位置")
         self.open_button.clicked.connect(self.open_export)
-        layout.addWidget(self.open_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout.addSpacing(12)
-        step("2　复制到本地项目目录", r"把整个作品文件夹复制到 myprojects，最终路径应为 myprojects\作品名\project.json。")
+        first.addWidget(self.open_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        second = step("2　复制到本地项目目录", r"把整个作品文件夹复制到 myprojects，最终路径应为 myprojects\作品名\project.json。")
         button = QPushButton("打开 myprojects 文件夹")
         button.clicked.connect(self.open_projects)
-        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout.addSpacing(12)
+        second.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
         step("3　在 Wallpaper Engine 中应用", "打开“已安装”，按壁纸名称找到作品并应用。若未显示，先核对目录层级，再重新启动 Wallpaper Engine。")
         layout.addStretch()
         self.set_export(None)

@@ -4,6 +4,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
+from qt_design import CANVAS, SURFACE, paint_welcome
+
 
 class CropView(QGraphicsView):
     changed = Signal()
@@ -16,7 +18,10 @@ class CropView(QGraphicsView):
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        self.setBackgroundBrush(QColor("#202624"))
+        self.setBackgroundBrush(QColor(CANVAS))
+        self.drag_active = False
+        self.setAccessibleName("选择或拖入照片")
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.bounds = QRectF()
@@ -123,6 +128,7 @@ class CropView(QGraphicsView):
         else:
             self.gesture = "resize"
             self.anchor = point
+        self.viewport().update()
         event.accept()
 
     def update_drag(self, pos):
@@ -140,6 +146,8 @@ class CropView(QGraphicsView):
         self.refresh_crop()
 
     def mouseMoveEvent(self, event):
+        if self.bounds.isEmpty():
+            return
         pos = event.position().toPoint()
         if self.gesture:
             self.update_drag(pos)
@@ -158,14 +166,15 @@ class CropView(QGraphicsView):
             if pos != self.pressed_at:
                 self.update_drag(pos)
             self.gesture = None
+            self.viewport().update()
         else:
             super().mouseReleaseEvent(event)
 
     def drawForeground(self, painter, rect):
         if self.bounds.isEmpty():
-            painter.setPen(QColor("#eff4f0"))
-            painter.drawText(self.mapToScene(self.viewport().rect()).boundingRect(),
-                             Qt.AlignmentFlag.AlignCenter, "拖入照片，或点击选择\nJPG  /  PNG")
+            painter.resetTransform()
+            paint_welcome(painter, self.viewport().rect(), "松开以导入照片" if self.drag_active else "拖入照片，或点击选择",
+                          "支持 JPG 和 PNG 格式", self.drag_active)
             return
         mask = QPainterPath()
         mask.addRect(self.bounds)
@@ -176,8 +185,35 @@ class CropView(QGraphicsView):
         pen.setCosmetic(True)
         painter.setPen(pen)
         painter.drawRect(self.crop)
+        if self.gesture:
+            pen.setColor(QColor(255, 255, 255, 125))
+            painter.setPen(pen)
+            for fraction in (1 / 3, 2 / 3):
+                x = self.crop.left() + fraction * self.crop.width()
+                y = self.crop.top() + fraction * self.crop.height()
+                painter.drawLine(QPointF(x, self.crop.top()), QPointF(x, self.crop.bottom()))
+                painter.drawLine(QPointF(self.crop.left(), y), QPointF(self.crop.right(), y))
         for p in self.corners():
             painter.fillRect(QRectF(p.x()-3*pixel, p.y()-3*pixel, 6*pixel, 6*pixel), QColor("#ffffff"))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self.viewport()) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            frame = QRectF(self.viewport().rect())
+            outside = QPainterPath()
+            outside.addRect(frame)
+            outside.addRoundedRect(frame, 15, 15)
+            painter.fillPath(outside, QColor(SURFACE))
+            if self.drag_active:
+                painter.setPen(QPen(QColor("#71bcff"), 3))
+                painter.drawRoundedRect(frame.adjusted(2, 2, -2, -2), 13, 13)
+
+    def keyPressEvent(self, event):
+        if self.bounds.isEmpty() and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Space):
+            self.choose_photo.emit()
+            return
+        super().keyPressEvent(event)
 
     @staticmethod
     def local_photo(event):
@@ -190,13 +226,22 @@ class CropView(QGraphicsView):
 
     def dragEnterEvent(self, event):
         if self.local_photo(event):
+            self.drag_active = True
+            self.viewport().update()
             event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.drag_active = False
+        self.viewport().update()
+        event.accept()
 
     def dragMoveEvent(self, event):
         if self.local_photo(event):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        self.drag_active = False
+        self.viewport().update()
         path = self.local_photo(event)
         if path:
             self.dropped_photo.emit(path)

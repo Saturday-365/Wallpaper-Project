@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qt_design import CANVAS
 from qt_wallpaper_preview import PhotoCanvas, PreviewArea
 
 
@@ -101,7 +102,7 @@ class StaticPreviewTest(unittest.TestCase):
                 self.assertEqual(rendered.pixelColor(0, 0), area.palette().window().color())
                 self.assertIs(area.childAt(viewport.center()), self.canvas)
                 if viewport != area.rect():
-                    self.assertEqual(rendered.pixelColor(10, 10), QColor("#202a24"))
+                    self.assertEqual(rendered.pixelColor(10, 10), QColor(CANVAS))
                     corner = viewport.topLeft() * rendered.devicePixelRatio()
                     self.assertNotEqual(rendered.pixelColor(corner), QColor("red"))
         area.set_source_size(QSize())

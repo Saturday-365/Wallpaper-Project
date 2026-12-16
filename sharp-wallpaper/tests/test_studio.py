@@ -1,0 +1,92 @@
+"""工作台交互回归，使用隔离的配置目录，不下载或运行模型。"""
+
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtWidgets import QApplication, QScrollArea
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import qt_prototype as studio
+
+
+class StudioTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.object(studio, "USER_DATA", self.temp), patch.object(studio.ModelPage, "start"):
+            self.window = studio.Studio()
+        self.addCleanup(self.window.close)
+        self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        self.window.resize(900, 580)
+        self.window.show()
+        self.app.processEvents()
+
+    def test_small_window_and_crop(self):
+        window = self.window
+        photo = self.temp / "山谷.png"
+        Image.new("RGB", (800, 600)).save(photo)
+        window.open_photo(str(photo))
+        window.ratio.setCurrentText("16:9")
+        self.app.processEvents()
+        self.assertEqual(window.view.crop_pixels(), (0, 75, 800, 450))
+        self.assertEqual(window.name.text(), "山谷")
+        self.assertTrue(window.generate.isEnabled())
+        scroll = window.panel.findChild(QScrollArea)
+        self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
+        self.assertLess(scroll.geometry().bottom(), window.generate.geometry().top())
+        folder = str(self.temp / ("文件夹" * 20))
+        window.destination.setText(folder)
+        window.destination.grab()
+        self.assertEqual(window.destination.text(), folder)
+        self.assertEqual(window.destination.toolTip(), folder)
+
+    def test_model_status_opens_management(self):
+        window = self.window
+        window.models.idle()
+        self.assertEqual(window.model_status.text(), "模型未就绪")
+        window.model_status.click()
+        self.assertIs(window.tabs.currentWidget(), window.models)
+        window.models.model = self.temp / "test.pt"
+        window.models.idle()
+        self.assertEqual(window.model_status.text(), "模型已就绪")
+
+    def test_preview_controls_fit_and_restore_project_values(self):
+        window = self.window
+        window.resize(1160, 704)
+        page = window.preview
+        window.tabs.setCurrentWidget(page)
+        page.details.setText("山谷\n场景尺寸　2560 × 1440\n画布上限　2,073,600 像素\n高斯点数　1,177,785")
+        # 独立检查布局与文件值恢复，不依赖显卡创建上下文。
+        scene = SimpleNamespace(strength=32, smoothing=48, detail=73, framing=50)
+        page.canvas = Mock(scene=scene)
+        page.set_motion_controls(True)
+        page.framing.setValue(20)
+        page.restore.click()
+        self.app.processEvents()
+        self.assertEqual([s.value() for s in (page.strength, page.smoothing, page.detail, page.framing)],
+                         [32, 48, 73, 50])
+        self.assertEqual(page.values[page.detail].text(), "73%")
+        scroll = page.findChild(QScrollArea)
+        self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+
+    def test_preview_action_reopens_export_after_viewing_another_project(self):
+        window = self.window
+        window.result = self.temp
+        window.errors = bytearray()
+        window.finished(0, QProcess.ExitStatus.NormalExit)
+        self.assertTrue(window.preview_result.isVisible())
+        window.preview.loaded = self.temp / "其他作品"
+        window.preview.pending_latest = False
+        with patch.object(window.preview, "open_project") as load:
+            window.preview_result.click()
+            self.assertIs(window.tabs.currentWidget(), window.preview)
+            load.assert_called_once_with(window.result)
