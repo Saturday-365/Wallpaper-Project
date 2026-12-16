@@ -9,11 +9,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -76,6 +77,25 @@ def add_qt(payload):
         shutil.copyfile(APP / name, payload / name)
 
 
+def remove_old_packages(directory, version):
+    # 只处理当前构建器生成的两个文件名，保留新版、手动备份和其他项目。
+    current = tuple(map(int, version.split(".")))
+    pattern = re.compile(r"SharpWallpaper-Qt-([0-9]{1,5}(?:\.[0-9]{1,5}){2})-Windows-x64-(?:Lite\.zip|Setup\.exe)")
+    if directory.is_symlink() or directory.is_junction():
+        print("构建目录为链接，已跳过旧包清理。")
+        return
+    for path in directory.iterdir():
+        match = pattern.fullmatch(path.name)
+        if not match or tuple(map(int, match[1].split("."))) >= current:
+            continue
+        if path.is_file() and not path.is_symlink():
+            try:
+                path.unlink()
+                print(f"已删除旧版构建包 {path.name}")
+            except OSError as exc:
+                print(f"未能清理 {path.name}，请关闭占用程序后重试。{exc}")
+
+
 def build(version):
     if not re.fullmatch(r"\d{1,5}\.\d{1,5}\.\d{1,5}", version) or any(int(n) >= 65535 for n in version.split(".")):
         raise ValueError("版本号须为三个 0 至 65534 的整数，例如 1.1.0。")
@@ -123,9 +143,14 @@ def build(version):
         print("正在编译 Inno Setup 安装包…", flush=True)
         subprocess.run([iscc, "/Q", f"/DAppVersion={version}", f"/DPayload={payload}",
                         f"/DOutputPath={stage}", f"/DChineseMessages={messages}", PACKAGE / "workbench.iss"], check=True)
+        # 两个产物都检查完毕且移入 dist 后才允许清理旧包。
+        with ZipFile(portable) as archive, installer.open("rb") as setup:
+            if LAUNCHER not in archive.namelist() or archive.testzip() or setup.read(2) != b"MZ":
+                raise ValueError("构建包校验失败，已保留旧版。")
         for artifact in (portable, installer):
             artifact.replace(DIST / artifact.name)
             print(DIST / artifact.name, flush=True)
+    remove_old_packages(DIST, version)
 
 
 if __name__ == "__main__":

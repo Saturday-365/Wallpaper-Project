@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import QProcess, QSize, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QScrollArea
 from PIL import Image
 
@@ -58,6 +59,38 @@ class StudioTest(unittest.TestCase):
         window.models.model = self.temp / "test.pt"
         window.models.idle()
         self.assertEqual(window.model_status.text(), "模型已就绪")
+
+    def test_preview_aspect_and_framing(self):
+        page = self.window.preview
+        self.window.tabs.setCurrentWidget(page)
+        self.assertFalse(page.aspect.isEnabled())
+        image = QImage(1600, 900, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.black)
+        page.photo.set_image(image)
+        page.show_preview(page.photo)
+        self.assertEqual(page.aspect.currentText(), "原始比例")
+        self.assertFalse(page.framing.isEnabled())
+        with patch.object(page, "screen") as screen:
+            screen.return_value.size.return_value = QSize(1920, 1080)
+            page.aspect.setCurrentText("当前屏幕")
+            self.assertFalse(page.framing.isEnabled())
+            screen.return_value.size.return_value = QSize(1280, 1024)
+            page.update_screen_preview()
+            self.assertTrue(page.framing.isEnabled())
+            page.framing.setValue(25)
+            for preset, direction in (("9:16", "左"), ("32:9", "上"), ("16:10", "左")):
+                page.aspect.setCurrentText(preset)
+                target = QSize(*map(int, preset.split(":")))
+                self.assertEqual(page.area.source_size, target)
+                self.assertIn(direction, page.framing_label.text())
+                self.assertEqual(page.photo.framing, 25)
+                page.update_screen_preview()
+                self.assertEqual(page.area.source_size, target)
+            page.aspect.setCurrentText("16:9")
+            self.assertFalse(page.framing.isEnabled())
+            self.assertIsNone(page.photo.framing)
+            page.aspect.setCurrentIndex(0)
+            self.assertEqual(page.area.source_size, image.size())
 
     def test_preview_controls_fit_and_restore_project_values(self):
         window = self.window

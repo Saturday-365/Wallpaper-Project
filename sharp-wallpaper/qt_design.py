@@ -3,7 +3,8 @@
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QLineEdit, QScrollArea, QStyle, QStyleOptionFrame, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QLineEdit, QListView, QScrollArea, QStyle, QStyledItemDelegate,
+    QStyleOptionFrame, QVBoxLayout, QWidget,
 )
 
 
@@ -80,6 +81,14 @@ QPushButton#mode:disabled { background: #f1f3f7; color: #818999; border-color: t
 
 class ChoiceBox(QComboBox):
     """自绘下拉箭头，保证不同系统主题和缩放比例下均清晰可见。"""
+
+    def __init__(self):
+        super().__init__()
+        view = QListView()
+        view.setObjectName("choices")
+        self.setView(view)
+        # 统一使用列表委托，避免原生菜单忽略选中颜色。
+        self.setItemDelegate(QStyledItemDelegate(self))
 
     def paintEvent(self, event):
         super().paintEvent(event)

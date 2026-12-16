@@ -8,7 +8,7 @@ from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSize, QSta
 from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QListView, QMainWindow, QMessageBox, QProgressBar, QPushButton, QStyledItemDelegate,
+    QMainWindow, QMessageBox, QProgressBar, QPushButton,
     QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -56,16 +56,6 @@ def apply_workbench_theme(app):
     for key in (role.Text, role.WindowText, role.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, key, QColor("#788294"))
     app.setPalette(palette)
-
-
-def choice_box():
-    combo = ChoiceBox()
-    view = QListView()
-    view.setObjectName("choices")
-    combo.setView(view)
-    # 用列表委托绘制每行，避免原生菜单跳过 Qt 的文本和选中颜色。
-    combo.setItemDelegate(QStyledItemDelegate(combo))
-    return combo
 
 
 def label(text, name):
@@ -165,7 +155,7 @@ class Studio(QMainWindow):
         controls = self.panel.controls
         controls.addWidget(label("裁切", "section"))
         row = QHBoxLayout()
-        self.ratio = choice_box()
+        self.ratio = ChoiceBox()
         self.ratio.addItems(RATIOS.keys())
         self.ratio.setAccessibleName("裁切比例")
         row.addWidget(self.ratio, 1)
@@ -204,7 +194,7 @@ class Studio(QMainWindow):
         controls.addWidget(label("画布与文件", "section"))
         quality_row = QHBoxLayout()
         quality_row.addWidget(QLabel("像素上限"))
-        self.quality = choice_box()
+        self.quality = ChoiceBox()
         self.quality.setAccessibleName("画布像素上限")
         for key, title in zip(QUALITIES, ("720p", "1080p", "1440p", "4K", "原图像素")):
             self.quality.addItem(title, key)
@@ -216,7 +206,7 @@ class Studio(QMainWindow):
         controls.addWidget(self.pixels)
         format_row = QHBoxLayout()
         format_row.addWidget(QLabel("导出格式"))
-        self.mode = choice_box()
+        self.mode = ChoiceBox()
         self.mode.setAccessibleName("导出格式")
         self.mode.addItem("项目文件夹", "folder")
         self.mode.addItem("ZIP 压缩包", "zip")

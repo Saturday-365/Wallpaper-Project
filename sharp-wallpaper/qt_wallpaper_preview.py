@@ -18,7 +18,11 @@ from PySide6.QtWidgets import (
 
 from export_wallpaper import APP_DIR
 from preview_scene import load_scene
-from qt_design import CANVAS, Inspector, paint_welcome
+from qt_design import CANVAS, ChoiceBox, Inspector, paint_welcome
+
+
+PREVIEW_RATIOS = ((16, 9), (16, 10), (4, 3), (5, 4), (3, 2), (21, 9), (32, 9),
+                  (1, 1), (3, 4), (2, 3), (9, 16))
 
 
 class SceneLoader(QThread):
@@ -426,12 +430,18 @@ class PreviewPage(QWidget):
         heading.setObjectName("heading")
         header.addWidget(heading)
         header.addStretch()
-        self.screen_mode = QPushButton("按屏幕比例预览")
-        self.screen_mode.setCheckable(True)
-        self.screen_mode.setObjectName("mode")
-        self.screen_mode.setToolTip("按工作台所在显示器的宽高比取景。取消勾选可查看完整作品。")
-        self.screen_mode.setEnabled(False)
-        header.addWidget(self.screen_mode)
+        header.addWidget(QLabel("预览比例"))
+        self.aspect = ChoiceBox()
+        self.aspect.setAccessibleName("预览比例")
+        self.aspect.addItem("原始比例")
+        self.aspect.addItem("当前屏幕", "screen")
+        for width, height in PREVIEW_RATIOS:
+            self.aspect.addItem(f"{width}:{height}", QSize(width, height))
+        self.aspect.setMaxVisibleItems(self.aspect.count())
+        self.aspect.setMinimumWidth(116)
+        self.aspect.setToolTip("按目标屏幕比例模拟铺满效果，不会裁切原片或修改作品。")
+        self.aspect.setEnabled(False)
+        header.addWidget(self.aspect)
         header.addSpacing(12)
         self.framing_label = QLabel("显示区域")
         self.framing = QSlider(Qt.Orientation.Horizontal)
@@ -450,7 +460,7 @@ class PreviewPage(QWidget):
             header.addWidget(widget)
             widget.setEnabled(False)
         layout.addLayout(header)
-        self.screen_mode.toggled.connect(self.update_screen_preview)
+        self.aspect.currentIndexChanged.connect(self.update_screen_preview)
         self.framing.valueChanged.connect(self.adjust_framing)
         self._screen = None
         body = QHBoxLayout()
@@ -624,21 +634,23 @@ class PreviewPage(QWidget):
             size = QSize(camera["width"], camera["height"])
         else:
             size = QSize()
-        self.screen_mode.setEnabled(not size.isEmpty())
-        monitor = self.screen().size()
-        screen_mode = self.screen_mode.isChecked() and not size.isEmpty()
-        difference = size.width() * monitor.height() - size.height() * monitor.width()
-        # 系统使用分数缩放时，屏幕逻辑尺寸可能有一像素取整偏差。
-        adjustable = screen_mode and abs(difference) > max(size.width(), size.height())
-        if not screen_mode:
+        self.aspect.setEnabled(not size.isEmpty())
+        preset = self.aspect.currentData()
+        follow_screen = preset == "screen"
+        target = self.screen().size() if follow_screen else (preset or size)
+        difference = size.width() * target.height() - size.height() * target.width()
+        # 只有屏幕逻辑尺寸存在分数缩放取整误差，固定比例须精确比较。
+        tolerance = max(size.width(), size.height()) if follow_screen else 0
+        adjustable = not size.isEmpty() and abs(difference) > tolerance
+        if size.isEmpty() or preset is None:
             self.framing_label.setText("显示区域")
         elif not adjustable:
-            self.framing_label.setText("与屏幕等比")
+            self.framing_label.setText("比例相同")
         else:
             self.framing_label.setText("显示区域　左 → 右" if difference > 0 else "显示区域　上 → 下")
         for widget in (self.framing_label, self.framing, self.framing_value, self.center):
             widget.setEnabled(adjustable)
-        self.area.set_source_size(monitor if adjustable else size)
+        self.area.set_source_size(target if adjustable else size)
         self.adjust_framing(self.framing.value())
         self.stack.setCurrentWidget(current)
 
