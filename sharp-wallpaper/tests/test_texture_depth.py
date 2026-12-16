@@ -1,0 +1,72 @@
+"""用前后两个高斯验证侧移时原图纹理的可见性。"""
+
+from pathlib import Path
+import struct
+import sys
+import unittest
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from preview_scene import Scene
+from qt_wallpaper_preview import SceneCanvas
+
+
+def overlap_scene():
+    camera = dict(width=256, height=128, fx=480, fy=480, cx=128, cy=64,
+                  nearDepth=1., maxPixels=256 * 128)
+
+    def point(y, z, sigma):
+        return struct.pack("<9f4B", 0., y, z, sigma**2, 0., 0., sigma**2, 0., 1e-8,
+                           120, 120, 120, 255)
+
+    # 近点位于原图上半部。侧移后近点移动约 13 像素，远处背景只移动约 3 像素。
+    points = point(0., 4., 1.) + point(-.05, 1., .005)
+    return Scene("遮挡测试", camera, 100, points, smoothing=60, detail=80)
+
+
+class TextureDepthTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_occluded_background_does_not_receive_foreground_texture(self):
+        canvas = SceneCanvas()
+        self.addCleanup(canvas.close)
+        canvas.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        canvas.resize(256, 128)
+        canvas.show()
+        self.app.processEvents()
+        if not canvas.isValid() or canvas.context().format().version() < (3, 3):
+            self.skipTest("需要 OpenGL 3.3")
+        self.assertTrue(canvas.ready, canvas.program.log())
+        texture = QImage(256, 128, QImage.Format.Format_RGB32)
+        texture.fill(QColor(160, 160, 160))
+        canvas.set_scene(overlap_scene(), texture)
+        canvas.mouse = (1., 0.)
+
+        def sample():
+            image = canvas.grabFramebuffer()
+            self.assertEqual(canvas.gl.glGetError(), 0)
+            # 上方采样点对应原图中近点的位置，镜像位置是无遮挡的对照。
+            return tuple(image.pixelColor(round(image.width()*125/256), round(image.height()*y/128)).red()
+                         for y in (39, 88))
+
+        shifted = sample()
+        self.assertIsNotNone(canvas.reference)
+        canvas.mouse = (0., 0.)
+        self.assertGreater(sample()[0], shifted[0] + 10)
+        canvas.mouse = (1., 0.)
+        canvas.detail = 0
+        baseline = sample()
+        self.assertIsNone(canvas.reference)
+        self.assertAlmostEqual(shifted[0], baseline[0], delta=2)
+        self.assertGreater(shifted[1], baseline[1] + 10)
+        canvas.detail = 80
+        self.assertEqual(sample(), shifted)
+        canvas.set_scene(overlap_scene())
+        canvas.mouse = (1., 0.)
+        self.assertEqual(sample(), baseline)
+        self.assertIsNone(canvas.reference)

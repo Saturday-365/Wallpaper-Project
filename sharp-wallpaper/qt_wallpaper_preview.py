@@ -147,6 +147,8 @@ class SceneCanvas(QOpenGLWidget):
         self.ready = self.uploaded = False
         self.scaled = None
         self.photo_texture = None
+        self.reference = None
+        self.reference_supported = True
         self.half_float = True
         self.gl = self.context().extraFunctions()
         self.program = QOpenGLShaderProgram(self)
@@ -178,7 +180,9 @@ class SceneCanvas(QOpenGLWidget):
         self.program.enableAttributeArray(4)
         self.program.setAttributeBuffer(4, 0x1406, 0, 2)
         self.uniforms = {name: self.program.uniformLocation(name)
-                         for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing", "detail")}
+                         for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing",
+                                      "detail", "nearDepth", "depthPass", "referenceDepth")}
+        self.gl.glUniform1i(self.uniforms["referenceDepth"], 1)
         self.vao.release()
         self.ready = True
 
@@ -217,7 +221,7 @@ class SceneCanvas(QOpenGLWidget):
         if self.photo_texture:
             self.photo_texture.destroy()
             self.photo_texture = None
-        self.scaled = None
+        self.reference = self.scaled = None
         self.doneCurrent()
 
     def hideEvent(self, event):
@@ -246,6 +250,42 @@ class SceneCanvas(QOpenGLWidget):
             return self.bind_target(w, h, downscaled)
         return False
 
+    def prepare_reference(self):
+        # 原视角深度只跟作品和颗粒抑制有关，不随鼠标或预览窗口重建。
+        gl = self.gl
+        camera = self.scene.camera
+        if self.reference is None:
+            width, height = camera["width"], camera["height"]
+            ratio = min(1., 2048 / max(width, height), math.sqrt(camera["maxPixels"] / (width * height)))
+            fmt = QOpenGLFramebufferObjectFormat()
+            fmt.setInternalTextureFormat(0x822F)  # RG16F
+            self.reference = QOpenGLFramebufferObject(max(1, int(width * ratio)), max(1, int(height * ratio)), fmt)
+            self.reference_smoothing = None
+        if self.reference_smoothing != self.smoothing:
+            if not self.reference.isValid() or not self.reference.bind():
+                self.reference = None
+                self.reference_supported = False
+                gl.glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
+                return False
+            gl.glActiveTexture(0x84C1)  # GL_TEXTURE1
+            gl.glBindTexture(0x0DE1, 0)
+            gl.glClearColor(0., 0., 0., 0.)
+            gl.glClear(0x4000)
+            self.draw_scene(self.reference.width(), self.reference.height(), True, 0.)
+            gl.glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
+            gl.glClearColor(.08, .09, .09, 1.)
+            gl.glBindTexture(0x0DE1, self.reference.texture())
+            gl.glTexParameteri(0x0DE1, 0x2801, 0x2601)  # GL_TEXTURE_MIN_FILTER / LINEAR
+            gl.glTexParameteri(0x0DE1, 0x2800, 0x2601)
+            gl.glTexParameteri(0x0DE1, 0x2802, 0x812F)  # CLAMP_TO_EDGE
+            gl.glTexParameteri(0x0DE1, 0x2803, 0x812F)
+            self.reference_smoothing = self.smoothing
+        else:
+            gl.glActiveTexture(0x84C1)
+            gl.glBindTexture(0x0DE1, self.reference.texture())
+        gl.glActiveTexture(0x84C0)
+        return True
+
     def paintGL(self):
         gl = self.gl
         gl.glClearColor(.08, .09, .09, 1)
@@ -254,9 +294,11 @@ class SceneCanvas(QOpenGLWidget):
             return
         self.program.bind()
         self.vao.bind()
-        if self.photo_texture and (not self.uploaded or not self.detail):
-            self.photo_texture.destroy()
-            self.photo_texture = None
+        if not self.uploaded or not self.detail:
+            self.reference = None
+            if self.photo_texture:
+                self.photo_texture.destroy()
+                self.photo_texture = None
         if not self.uploaded:
             self.vertices.bind()
             points = self.scene.points
@@ -272,13 +314,11 @@ class SceneCanvas(QOpenGLWidget):
         # 在等比画布内按作品的像素上限渲染。
         ratio = min(1., math.sqrt(camera["maxPixels"] / (screen_w * screen_h)))
         w, h = max(1, int(screen_w * ratio)), max(1, int(screen_h * ratio))
-        if not self.bind_target(w, h, ratio < 1):
-            self.vao.release()
-            self.failed.emit("无法创建预览画布，请检查显卡驱动。")
-            return
-        if self.scaled:
-            gl.glClear(0x4000)
-        if self.detail and not self.texture.isNull():
+        gl.glEnable(0x0BE2)  # GL_BLEND
+        # 背景保持不透明，避免 Qt 再次按半透明窗口合成高斯点。
+        gl.glBlendFuncSeparate(0x0302, 0x0303, 1, 0x0303)
+        gl.glUniform1f(self.uniforms["nearDepth"], camera["nearDepth"])
+        if self.detail and self.reference_supported and not self.texture.isNull():
             if not self.photo_texture:
                 tex = QOpenGLTexture(self.texture)
                 tex.setMinificationFilter(QOpenGLTexture.Filter.LinearMipMapLinear)
@@ -289,30 +329,44 @@ class SceneCanvas(QOpenGLWidget):
                 else:
                     tex.destroy()
                     self.texture = QImage()
-            if self.photo_texture:
-                self.photo_texture.bind(0)
-        gl.glUniform1f(self.uniforms["detail"], self.detail / 100 if self.photo_texture else 0.)
-        scale = 1.04 * max(w / camera["width"], h / camera["height"])
-        offset = camera["nearDepth"] * self.strength / 100
-        gl.glViewport(0, 0, w, h)
-        gl.glEnable(0x0BE2)  # GL_BLEND
-        # 背景保持不透明，避免 Qt 再次按半透明窗口合成高斯点。
-        gl.glBlendFuncSeparate(0x0302, 0x0303, 1, 0x0303)
-        gl.glUniform2f(self.uniforms["viewport"], w, h)
-        # 与网页播放器保持一致，使用 SHARP 每层 768 × 768 的采样间距。
-        gl.glUniform2f(self.uniforms["sampleStep"], scale * camera["width"] / 768, scale * camera["height"] / 768)
-        gl.glUniform1f(self.uniforms["smoothing"], self.smoothing / 100)
-        gl.glUniform2f(self.uniforms["focal"], scale * camera["fx"], scale * camera["fy"])
-        gl.glUniform2f(self.uniforms["principal"], w / 2 + scale * (camera["cx"] - camera["width"] / 2),
-                       h / 2 + scale * (camera["cy"] - camera["height"] / 2))
-        gl.glUniform2f(self.uniforms["eye"], self.mouse[0] * offset * .026, self.mouse[1] * offset * .018)
-        gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
+        if self.photo_texture and not self.prepare_reference():
+            self.photo_texture.destroy()
+            self.photo_texture = None
+        if not self.bind_target(w, h, ratio < 1):
+            self.vao.release()
+            self.failed.emit("无法创建预览画布，请检查显卡驱动。")
+            return
+        if self.scaled:
+            gl.glClear(0x4000)
+        if self.photo_texture:
+            self.photo_texture.bind(0)
+        self.draw_scene(w, h, False, self.detail / 100 if self.photo_texture else 0.)
         self.vao.release()
         if self.scaled:
             target = self.defaultFramebufferObject()
             gl.glBindFramebuffer(0x8CA9, target)  # GL_DRAW_FRAMEBUFFER
             gl.glBlitFramebuffer(0, 0, w, h, 0, 0, screen_w, screen_h, 0x4000, 0x2601)
             gl.glBindFramebuffer(0x8D40, target)
+
+    def draw_scene(self, w, h, depth_pass, detail):
+        gl = self.gl
+        camera = self.scene.camera
+        sx, sy = w / camera["width"], h / camera["height"]
+        if not depth_pass:
+            sx = sy = 1.04 * max(sx, sy)
+        offset = 0. if depth_pass else camera["nearDepth"] * self.strength / 100
+        gl.glViewport(0, 0, w, h)
+        gl.glUniform1i(self.uniforms["depthPass"], int(depth_pass))
+        gl.glUniform1f(self.uniforms["detail"], detail)
+        gl.glUniform2f(self.uniforms["viewport"], w, h)
+        # 与网页播放器保持一致，使用 SHARP 每层 768 × 768 的采样间距。
+        gl.glUniform2f(self.uniforms["sampleStep"], sx * camera["width"] / 768, sy * camera["height"] / 768)
+        gl.glUniform1f(self.uniforms["smoothing"], self.smoothing / 100)
+        gl.glUniform2f(self.uniforms["focal"], sx * camera["fx"], sy * camera["fy"])
+        gl.glUniform2f(self.uniforms["principal"], w / 2 + sx * (camera["cx"] - camera["width"] / 2),
+                       h / 2 + sy * (camera["cy"] - camera["height"] / 2))
+        gl.glUniform2f(self.uniforms["eye"], self.mouse[0] * offset * .026, self.mouse[1] * offset * .018)
+        gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
 
 
 class PreviewPage(QWidget):
@@ -397,7 +451,7 @@ class PreviewPage(QWidget):
         self.detail = QSlider(Qt.Orientation.Horizontal)
         self.detail.setAccessibleName("原图纹理")
         self.detail.setRange(0, 100)
-        self.detail.setToolTip("按深度融合原图。若侧移出现重影，可调低数值。")
+        self.detail.setToolTip("仅在原视角可见的位置融合照片，减少轮廓重影。设为 0 可关闭原图纹理。")
         self.detail.valueChanged.connect(self.adjust_detail)
         controls.addWidget(self.detail)
         self.set_motion_controls(False)

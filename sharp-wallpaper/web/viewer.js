@@ -117,6 +117,58 @@ function createBlendTarget(gl) {
     return {begin, present, release};
 }
 
+// 用完整原片的视角生成逆深度图。窗口比例和鼠标位置不会改变这张图。
+function createReferenceDepth(gl, camera, maxPixels) {
+    const limit = Math.min(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const ratio = Math.min(1, limit/Math.max(camera.width, camera.height),
+        Math.sqrt(maxPixels/(camera.width*camera.height)));
+    const w = Math.max(1, Math.floor(camera.width*ratio));
+    const h = Math.max(1, Math.floor(camera.height*ratio));
+    let target, texture, lastSmoothing;
+    let supported = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    function release() {
+        if (target) gl.deleteFramebuffer(target);
+        if (texture) gl.deleteTexture(texture);
+        target = texture = lastSmoothing = null;
+    }
+    function prepare(smoothing, draw) {
+        if (!supported) return false;
+        if (texture && lastSmoothing === smoothing) return true;
+        gl.activeTexture(gl.TEXTURE1);
+        if (!texture) {
+            texture = gl.createTexture();
+            target = gl.createFramebuffer();
+            if (texture && target) {
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+                gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16F, w, h);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+                gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+            }
+            supported = gl.getError() === gl.NO_ERROR && !!(texture && target) &&
+                gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        } else {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+        }
+        if (supported) {
+            // 深度预绘时先解绑，不能同时采样当前绘制目标。
+            gl.bindTexture(gl.TEXTURE_2D, null);
+            draw(w, h);
+            lastSmoothing = smoothing;
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+        } else {
+            release();
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.activeTexture(gl.TEXTURE0);
+        return supported;
+    }
+    return {prepare, release, available: () => supported};
+}
+
 // 仅在需要时解码并上传原图纹理。异步回调必须属于当前这次加载。
 function createPhotoSampler(gl, source, redraw) {
     let texture, pending, failed = false;
@@ -186,14 +238,41 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 0, 0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail'].map(
+        const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail',
+            'nearDepth','depthPass','referenceDepth'].map(
             key => [key, gl.getUniformLocation(program, key)]));
+        gl.uniform1i(uniforms.referenceDepth, 1);
+        gl.uniform1f(uniforms.nearDepth, camera.nearDepth);
         const maxPixels = Math.min(camera.width*camera.height, camera.maxPixels || 1920*1080);
         const maxViewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
         const blendTarget = createBlendTarget(gl);
+        const reference = createReferenceDepth(gl, camera, maxPixels);
         const sampler = createPhotoSampler(gl, window.sharpTexture, () => refresh());
-        updateTexture = () => sampler.setEnabled(!still && detail > 0);
+        updateTexture = () => {
+            const enabled = !still && detail > 0 && reference.available();
+            sampler.setEnabled(enabled);
+            if (!enabled) reference.release();
+        };
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
+        function render(w, h, depthPass, weight) {
+            const scale = 1.04*Math.max(w/camera.width, h/camera.height);
+            const sx = depthPass ? w/camera.width : scale;
+            const sy = depthPass ? h/camera.height : scale;
+            gl.viewport(0, 0, w, h);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.uniform1i(uniforms.depthPass, depthPass ? 1 : 0);
+            gl.uniform2f(uniforms.viewport, w, h);
+            // SHARP 每层按 768 × 768 采样，深度预绘不加播放时的防露边放大。
+            gl.uniform2f(uniforms.sampleStep, sx*camera.width/768, sy*camera.height/768);
+            gl.uniform1f(uniforms.smoothing, smoothing);
+            gl.uniform1f(uniforms.detail, weight);
+            gl.uniform2f(uniforms.focal, sx*camera.fx, sy*camera.fy);
+            gl.uniform2f(uniforms.principal, w/2+sx*(camera.cx-camera.width/2), h/2+sy*(camera.cy-camera.height/2));
+            gl.uniform2f(uniforms.eye, depthPass ? 0 : eyeX*camera.nearDepth*0.026,
+                depthPass ? 0 : eyeY*camera.nearDepth*0.018);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
+        }
+        const drawDepth = (w, h) => render(w, h, true, 0);
         function draw() {
             frame = 0;
             if (still || document.hidden) return;
@@ -203,7 +282,6 @@ function loadSharpScene(camera, byteLength, chunks) {
             const w = Math.max(1, Math.min(maxPixels, Math.floor(innerWidth*ratio)));
             const h = Math.max(1, Math.min(Math.floor(maxPixels/w), Math.floor(innerHeight*ratio)));
             if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-            const scale = 1.04*Math.max(w/camera.width, h/camera.height);
             const targetX = mouseX*strength, targetY = mouseY*strength;
             eyeX += (targetX-eyeX)*0.35;
             eyeY += (targetY-eyeY)*0.35;
@@ -211,18 +289,10 @@ function loadSharpScene(camera, byteLength, chunks) {
                 eyeX = targetX;
                 eyeY = targetY;
             }
+            // 显卡无法分配深度图时回退到纯高斯，避免把遮挡物贴到背景。
+            if (sampler.ready() && !reference.prepare(smoothing, drawDepth)) sampler.setEnabled(false);
             blendTarget.begin(w, h, smoothing > 0);
-            gl.viewport(0, 0, w, h);
-            gl.clear(gl.COLOR_BUFFER_BIT);
-            gl.uniform2f(uniforms.viewport, w, h);
-            // SHARP 将 1536 × 1536 输入按步长 2 采样。用完整投影尺寸，兼容居中裁切。
-            gl.uniform2f(uniforms.sampleStep, scale*camera.width/768, scale*camera.height/768);
-            gl.uniform1f(uniforms.smoothing, smoothing);
-            gl.uniform1f(uniforms.detail, sampler.ready() ? detail : 0);
-            gl.uniform2f(uniforms.focal, scale*camera.fx, scale*camera.fy);
-            gl.uniform2f(uniforms.principal, w/2+scale*(camera.cx-camera.width/2), h/2+scale*(camera.cy-camera.height/2));
-            gl.uniform2f(uniforms.eye, eyeX*camera.nearDepth*0.026, eyeY*camera.nearDepth*0.018);
-            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
+            render(w, h, false, sampler.ready() ? detail : 0);
             blendTarget.present();
             if (eyeX !== targetX || eyeY !== targetY) refresh();
         }

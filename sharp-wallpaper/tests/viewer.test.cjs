@@ -49,6 +49,57 @@ test('扩展缺失、显存分配失败或超过像素预算时直接绘制', ()
     }
 });
 
+function depthFixture(available = true, complete = true) {
+    const stats = {draws: [], freed: 0, unit: 0, bound: null, texture: null};
+    const gl = {
+        TEXTURE0: 0, TEXTURE1: 1, NO_ERROR: 0, FRAMEBUFFER_COMPLETE: true,
+        getExtension: () => available, getParameter: () => 4096,
+        createFramebuffer: () => ({}), createTexture: () => ({}),
+        activeTexture(unit) { stats.unit = unit; },
+        bindTexture(_, texture) { assert.equal(stats.unit, 1); stats.texture = texture; },
+        bindFramebuffer(_, target) { stats.bound = target; },
+        texStorage2D() {}, texParameteri() {}, framebufferTexture2D() {},
+        getError: () => 0, checkFramebufferStatus: () => complete,
+        deleteFramebuffer() { stats.freed++; },
+        deleteTexture() { stats.texture = null; stats.freed++; },
+    };
+    const depth = context.createReferenceDepth(gl, {width: 4320, height: 7680}, 1920*1080);
+    function prepare(value) {
+        const ok = depth.prepare(value, (w, h) => {
+            assert.ok(stats.bound);
+            assert.equal(stats.texture, null);
+            stats.draws.push([w, h]);
+        });
+        assert.equal(stats.bound, null);
+        assert.equal(stats.unit, 0);
+        assert.equal(!!stats.texture, ok);
+        return ok;
+    }
+    return {depth, stats, prepare};
+}
+
+test('以原片比例生成深度图，复用至颗粒抑制改变或纹理释放', () => {
+    const {depth, stats, prepare} = depthFixture();
+    for (const n of [.6, .6, 0, 0]) assert.ok(prepare(n));
+    assert.deepEqual(stats.draws, [[1080, 1920], [1080, 1920]]);
+    depth.release();
+    depth.release();
+    assert.equal(stats.freed, 2);
+    assert.ok(prepare(0));
+    assert.equal(stats.draws.length, 3);
+});
+
+test('深度缓冲不可用时停止重试，恢复默认纹理单元和画布', () => {
+    for (const available of [false, true]) {
+        const {depth, stats, prepare} = depthFixture(available, false);
+        assert.equal(prepare(.6), false);
+        assert.equal(prepare(0), false);
+        assert.equal(depth.available(), false);
+        assert.equal(stats.draws.length, 0);
+        assert.equal(stats.freed, available ? 2 : 0);
+    }
+});
+
 test('异步纹理只上传一次，切回静态后不接受过期结果', () => {
     const images = [];
     let uploads = 0, releases = 0, frames = 0;
