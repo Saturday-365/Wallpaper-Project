@@ -75,6 +75,35 @@ class TextureDepthTest(unittest.TestCase):
         self.assertEqual(sample(), baseline)
         self.assertIsNone(canvas.reference)
 
+    def test_moving_translucent_outliers_over_flat_background(self):
+        # 用深浅两种悬浮点验证对称性。实体轮廓、同深度细节和中心视角不应被淡化。
+        canvas = self.canvas
+        dpr = canvas.devicePixelRatioF()
+        canvas.resize(round(256 / dpr), round(128 / dpr))
+
+        def sample(color, opacity, background=4., x=1.):
+            scene = overlap_scene()
+            scene.points = b"".join(
+                struct.pack("<9f4B", 0., 0., z, sigma**2, 0., 0., sigma**2, 0., 1e-8,
+                            value, value, value, alpha)
+                for z, sigma, value, alpha in [(background, 2., 160, 255), (1., .006, color, opacity)])
+            canvas.set_scene(scene, self.texture)
+            canvas.mouse = (x, 0.)
+            readings = []
+            for canvas.smoothing in (0, 60, 0):
+                frame = canvas.grabFramebuffer()
+                readings.append(frame.pixelColor(round(128 - x * 13), 64).red())
+            self.assertEqual(readings[0], readings[-1])
+            self.assertEqual(canvas.gl.glGetError(), 0)
+            return readings[:2]
+
+        for color in (10, 250):
+            old, new = sample(color, 95)
+            self.assertLess(abs(new - 160), abs(old - 160) * .5)
+            for kwargs in [dict(opacity=255), dict(opacity=95, background=1.), dict(opacity=95, x=0.)]:
+                a, b = sample(color, **kwargs)
+                self.assertAlmostEqual(a, b, delta=2)
+
     def test_mixed_depth_fades_gradually_and_returns_to_center(self):
         canvas = self.canvas
 

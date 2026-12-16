@@ -9,8 +9,9 @@ uniform highp sampler2D referenceDepth;
 uniform bool depthPass;
 uniform float detail;
 uniform float photoLod;
+uniform float smoothing;
 
-float textureConfidence(vec2 uv, float colorError, out float stability) {
+float textureConfidence(vec2 uv, float colorError, out float stability, inout float alpha) {
     // 逆深度及其平方按相同覆盖率混合，双线性取样同时考虑相邻像素。
     vec3 ref = textureLod(referenceDepth, vec2(uv.x, 1. - uv.y), 0.).rgb;
     vec2 moments = ref.rb / max(ref.g, .001);
@@ -19,18 +20,27 @@ float textureConfidence(vec2 uv, float colorError, out float stability) {
     float behind = (mean - depthMotion.x) * depthMotion.y;
     float gap = abs(behind);
     float visible = (1. - smoothstep(0., 2., gap)) * smoothstep(.01, .15, ref.g);
+    float spread = sqrt(max(0., moments.y - mean * mean));
+    float relativeSpread = spread / max(mean, .001);
+    float mixedDepth = smoothstep(.06, .22, relativeSpread);
+    float offset = spread * depthMotion.y;
+    // 被拒绝的原图纹理下仍可能有悬浮点。仅在分层后减弱与原片冲突的半透明点。
+    if (mixedDepth > 0. && offset > 0.) {
+        float conflict = smoothstep(.04, .22, colorError);
+        float weak = 1. - smoothstep(.50, .96, tint.a);
+        // 保留实心前景、低覆盖区和遮挡后真正的背景，避免露底。
+        float rear = smoothstep(.05, .40, (mean - depthMotion.x) / max(mean, .001));
+        float support = smoothstep(.70, .97, ref.g) * (1. - .5 * rear);
+        float strength = smoothstep(0., .65, detail) * smoothstep(0., .60, smoothing);
+        alpha *= 1. - .94 * strength * support * mixedDepth * smoothstep(0., 1.6, offset) * conflict * weak;
+    }
     if (visible <= 0.) {
         stability = 0.;
         return 0.;
     }
-    float spread = sqrt(max(0., moments.y - mean * mean));
     // 抑制半精度取整产生的微小波动。只有前后景在屏幕上分离时才减弱纹理。
-    float relativeSpread = spread / max(mean, .001);
     float rejection = 0.;
-    float mixedDepth = 0.;
     if (relativeSpread > .045) {
-        float offset = spread * depthMotion.y;
-        mixedDepth = smoothstep(.06, .22, relativeSpread);
         float separation = smoothstep(0., 4., offset);
         // 只在混合轮廓处收回纹理。后层优先露出自身颜色，前层保留颜色一致的原片细节。
         float offset2 = offset * offset;
@@ -47,11 +57,11 @@ float textureConfidence(vec2 uv, float colorError, out float stability) {
     return visible * (1. - rejection) * (1. - colorPenalty);
 }
 
-vec3 blendPhoto(vec3 paint) {
+vec3 blendPhoto(vec3 paint, inout float alpha) {
     vec3 source = textureLod(photo, photoUV, photoLod).rgb;
     vec3 diff = abs(paint - source);
     float stability;
-    float confidence = textureConfidence(photoUV, max(diff.r, max(diff.g, diff.b)), stability);
+    float confidence = textureConfidence(photoUV, max(diff.r, max(diff.g, diff.b)), stability, alpha);
     // 稳定度为零时亮度增益恒为 1，直接混合原色即可。
     if (stability <= 0.) return mix(paint, source, confidence * detail);
 
@@ -79,7 +89,7 @@ void main() {
     }
     vec3 paint = tint.rgb;
     if (detail > 0. && all(greaterThanEqual(photoUV, vec2(0.))) && all(lessThanEqual(photoUV, vec2(1.)))) {
-        paint = blendPhoto(paint);
+        paint = blendPhoto(paint, alpha);
     }
     result = vec4(paint, alpha);
 }
