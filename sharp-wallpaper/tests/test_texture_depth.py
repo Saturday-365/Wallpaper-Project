@@ -97,7 +97,13 @@ class TextureDepthTest(unittest.TestCase):
             return values[:17]
 
         flat = sweep(1.)
+        moderate = sweep(2.)
         mixed = sweep(4.)
+        # 即使颜色反差不大，拉开视差后也要分离前后层，并避免在回中时突然跳变。
+        self.assertAlmostEqual(flat[0], moderate[0], delta=1)
+        self.assertLessEqual(moderate[-1], 133)
+        self.assertLessEqual(mixed[-1], moderate[-1])
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(moderate, moderate[1:])), 5)
         self.assertAlmostEqual(flat[0], mixed[0], delta=1)
         self.assertLessEqual(max(flat) - min(flat), 10)
         self.assertLess(mixed[-1], flat[-1] - 10)

@@ -15,7 +15,9 @@ float textureConfidence(vec2 uv, float colorError, out float stability) {
     vec3 ref = textureLod(referenceDepth, vec2(uv.x, 1. - uv.y), 0.).rgb;
     vec2 moments = ref.rb / max(ref.g, .001);
     float mean = moments.x;
-    float gap = abs(depthMotion.x - mean) * depthMotion.y;
+    // 逆深度越小越远。保留分离方向，识别原视角中被前景遮住的背景。
+    float behind = (mean - depthMotion.x) * depthMotion.y;
+    float gap = abs(behind);
     float visible = (1. - smoothstep(0., 2., gap)) * smoothstep(.01, .15, ref.g);
     if (visible <= 0.) {
         stability = 0.;
@@ -30,11 +32,13 @@ float textureConfidence(vec2 uv, float colorError, out float stability) {
         float offset = spread * depthMotion.y;
         mixedDepth = smoothstep(.06, .22, relativeSpread);
         float separation = smoothstep(0., 4., offset);
-        // 明暗反差大的混合轮廓容易把前景颜色带到背景。按像素分离距离平滑收回纹理。
+        // 只在混合轮廓处收回纹理。后层优先露出自身颜色，前层保留颜色一致的原片细节。
         float offset2 = offset * offset;
-        float spill = smoothstep(.035, .18, colorError) * smoothstep(.045, .15, relativeSpread);
-        float halo = spill * (offset2 / (offset2 + 1.9));
-        rejection = max(.85 * mixedDepth * separation, halo);
+        float boundary = smoothstep(.045, .12, relativeSpread) * (offset2 / (offset2 + 1.5));
+        float background = smoothstep(0., 1., behind);
+        float mismatch = smoothstep(.025, .10, colorError);
+        float occlusion = boundary * mix(.75, 1., max(background, mismatch));
+        rejection = max(.85 * mixedDepth * separation, occlusion);
     }
     // 深度稳定且对齐时，保留原片中高斯颜色没有记录的细节。
     float risk = max(mixedDepth, smoothstep(0., 1., gap));
