@@ -7,6 +7,7 @@ const statusText = document.querySelector('output');
 let strength = 0.5;
 let smoothing = 0.6;
 let detail = 0.8;
+let framing = 0.5;
 let refresh = () => {};
 let updateTexture = () => {};
 let sceneStatus = statusText.textContent;
@@ -44,8 +45,13 @@ window.wallpaperPropertyListener = {
         const nextStrength = slider('parallax', strength);
         const nextSmoothing = slider('smoothing', smoothing);
         const nextDetail = slider('detail', detail);
+        const nextFraming = slider('framing', framing);
         if (nextStill === still && nextStrength === strength &&
-            nextSmoothing === smoothing && nextDetail === detail) return;
+            nextSmoothing === smoothing && nextDetail === detail && nextFraming === framing) return;
+        if (nextFraming !== framing) {
+            framing = nextFraming;
+            original.style.objectPosition = `${framing*100}% ${framing*100}%`;
+        }
         strength = nextStrength;
         smoothing = nextSmoothing;
         detail = nextDetail;
@@ -54,6 +60,12 @@ window.wallpaperPropertyListener = {
         refresh();
     }
 };
+
+// 只平移铺满屏幕后被裁掉的部分，保留视差动画的 4% 防露边余量。
+function framingOffset(w, h, camera, position) {
+    const cover = Math.max(w/camera.width, h/camera.height);
+    return [(cover*camera.width-w)*(.5-position), (cover*camera.height-h)*(.5-position)];
+}
 
 function makeProgram(gl) {
     const program = gl.createProgram();
@@ -240,7 +252,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail',
-            'nearDepth','depthPass','referenceDepth'].map(
+            'nearDepth','depthPass','referenceDepth','frameOffset'].map(
             key => [key, gl.getUniformLocation(program, key)]));
         gl.uniform1i(uniforms.referenceDepth, 1);
         gl.uniform1f(uniforms.nearDepth, camera.nearDepth);
@@ -262,6 +274,8 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.viewport(0, 0, w, h);
             gl.clear(gl.COLOR_BUFFER_BIT);
             gl.uniform1i(uniforms.depthPass, depthPass ? 1 : 0);
+            const [dx, dy] = depthPass ? [0, 0] : framingOffset(w, h, camera, framing);
+            gl.uniform2f(uniforms.frameOffset, dx, dy);
             gl.uniform2f(uniforms.viewport, w, h);
             // SHARP 每层按 768 × 768 采样，深度预绘不加播放时的防露边放大。
             gl.uniform2f(uniforms.sampleStep, sx*camera.width/768, sy*camera.height/768);

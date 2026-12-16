@@ -106,3 +106,22 @@ class StaticPreviewTest(unittest.TestCase):
                     self.assertNotEqual(rendered.pixelColor(corner), QColor("red"))
         area.set_source_size(QSize())
         self.assertEqual(area.viewport.geometry(), area.rect())
+
+    def test_screen_framing_moves_only_the_overflow_and_reuses_thumbnail(self):
+        self.canvas.resize(100, 100)
+        for width, height in [(1200, 400), (400, 1200)]:
+            with self.subTest(width=width, height=height):
+                photo = QImage(width, height, QImage.Format.Format_RGB32)
+                with QPainter(photo) as painter:
+                    for i, color in enumerate(("red", "green", "blue")):
+                        x, y = (400*i, 0) if width > height else (0, 400*i)
+                        painter.fillRect(x, y, 400, 400, QColor(color))
+                self.canvas.set_image(photo)
+                keys = set()
+                for value, color in [(0, "red"), (50, "green"), (100, "blue")]:
+                    self.canvas.framing = value
+                    frame = self.canvas.grab().toImage()
+                    keys.add(self.canvas._scaled_photo().cacheKey())
+                    for x, y in [(5, 5), (frame.width()-6, frame.height()-6)]:
+                        self.assertEqual(frame.pixelColor(x, y), QColor(color))
+                self.assertEqual(len(keys), 1)

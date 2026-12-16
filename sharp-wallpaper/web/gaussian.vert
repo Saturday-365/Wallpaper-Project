@@ -3,7 +3,7 @@ layout(location=1) in vec3 covA;
 layout(location=2) in vec3 covB;
 layout(location=3) in vec4 color;
 layout(location=4) in vec2 corner;
-uniform vec2 viewport, focal, principal, eye;
+uniform vec2 viewport, focal, principal, eye, frameOffset;
 uniform float nearDepth;
 uniform vec2 sampleStep;
 uniform float smoothing;
@@ -52,7 +52,8 @@ void main() {
     photoUV = (pixel + move - viewport*.5) / fullSize + .5;
     // 从正中缓慢起步，避免纹理在很短的移动距离内骤变。
     motionWeight = smoothstep(0., .01, length(move / fullSize));
-    gl_Position = vec4((2.*pixel/viewport-1.) * vec2(1.,-1.), 0., 1.);
+    // 取景偏移只作用于最终位置，照片纹理和深度采样仍跟随原场景。
+    gl_Position = vec4((2.*(pixel+frameOffset)/viewport-1.) * vec2(1.,-1.), 0., 1.);
     tint = color;
     tint.a *= opacityScale;
 }

@@ -12,7 +12,7 @@ from PySide6.QtOpenGL import (
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QRadioButton, QSlider, QStackedLayout,
+    QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QRadioButton, QSlider, QStackedLayout,
     QVBoxLayout, QWidget,
 )
 
@@ -93,6 +93,7 @@ class PhotoCanvas(QWidget):
     def __init__(self):
         super().__init__()
         self.image = QImage()
+        self.framing = None
         self._preview = QImage()
         self._preview_key = None
 
@@ -105,6 +106,9 @@ class PhotoCanvas(QWidget):
     def _scaled_photo(self):
         # 只靠画笔直接缩小大图会漏采细节。先按屏幕实际像素做平滑缩小，重绘时复用。
         pixels = self.size() * self.devicePixelRatioF()
+        if self.framing is not None:
+            # 缓存整张等比缩略图，拖动时只改变可见矩形。
+            pixels = self.image.size().scaled(pixels, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
         key = (self.image.cacheKey(), pixels)
         if key != self._preview_key:
             if pixels.width() < self.image.width() or pixels.height() < self.image.height():
@@ -122,7 +126,14 @@ class PhotoCanvas(QWidget):
         photo = self._scaled_photo()
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawImage(self.rect(), photo)
+            if self.framing is None:
+                painter.drawImage(self.rect(), photo)
+            else:
+                scale = min(photo.width() / self.width(), photo.height() / self.height())
+                w, h = self.width() * scale, self.height() * scale
+                pos = self.framing / 100
+                source = QRectF((photo.width() - w) * pos, (photo.height() - h) * pos, w, h)
+                painter.drawImage(QRectF(self.rect()), photo, source)
 
 
 class SceneCanvas(QOpenGLWidget):
@@ -139,6 +150,7 @@ class SceneCanvas(QOpenGLWidget):
         self.strength = 50
         self.smoothing = 0
         self.detail = 0
+        self.framing = 50
         self.texture = QImage()
         self.mouse = (0., 0.)
         self.ready = self.uploaded = False
@@ -181,7 +193,7 @@ class SceneCanvas(QOpenGLWidget):
         self.program.setAttributeBuffer(4, 0x1406, 0, 2)
         self.uniforms = {name: self.program.uniformLocation(name)
                          for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing",
-                                      "detail", "nearDepth", "depthPass", "referenceDepth")}
+                                      "detail", "nearDepth", "depthPass", "referenceDepth", "frameOffset")}
         self.gl.glUniform1i(self.uniforms["referenceDepth"], 1)
         self.vao.release()
         self.ready = True
@@ -352,11 +364,18 @@ class SceneCanvas(QOpenGLWidget):
         gl = self.gl
         camera = self.scene.camera
         sx, sy = w / camera["width"], h / camera["height"]
+        dx = dy = 0.
         if not depth_pass:
-            sx = sy = 1.04 * max(sx, sy)
+            # 与网页一致，移动超出屏幕的部分，不消耗视差防露边余量。
+            cover = max(sx, sy)
+            shift = .5 - self.framing / 100
+            dx = (cover * camera["width"] - w) * shift
+            dy = (cover * camera["height"] - h) * shift
+            sx = sy = 1.04 * cover
         offset = 0. if depth_pass else camera["nearDepth"] * self.strength / 100
         gl.glViewport(0, 0, w, h)
         gl.glUniform1i(self.uniforms["depthPass"], int(depth_pass))
+        gl.glUniform2f(self.uniforms["frameOffset"], dx, dy)
         gl.glUniform1f(self.uniforms["detail"], detail)
         gl.glUniform2f(self.uniforms["viewport"], w, h)
         # 与网页播放器保持一致，使用 SHARP 每层 768 × 768 的采样间距。
@@ -379,9 +398,36 @@ class PreviewPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 16, 22, 18)
         layout.setSpacing(14)
+        header = QHBoxLayout()
         heading = QLabel("壁纸预览")
         heading.setObjectName("heading")
-        layout.addWidget(heading)
+        header.addWidget(heading)
+        header.addStretch()
+        self.screen_mode = QCheckBox("按屏幕比例预览")
+        self.screen_mode.setToolTip("按工作台所在显示器的宽高比取景。取消勾选可查看完整作品。")
+        self.screen_mode.setEnabled(False)
+        header.addWidget(self.screen_mode)
+        header.addSpacing(12)
+        self.framing_label = QLabel("显示区域")
+        self.framing = QSlider(Qt.Orientation.Horizontal)
+        self.framing.setAccessibleName("显示区域")
+        self.framing.setRange(0, 100)
+        self.framing.setValue(50)
+        self.framing.setMinimumWidth(130)
+        self.framing.setMaximumWidth(200)
+        self.framing.setToolTip("0% 靠左或靠上，100% 靠右或靠下。请在 Wallpaper Engine 中设置相同数值。")
+        self.framing_value = QLabel("50%")
+        self.framing_value.setFixedWidth(self.framing_value.fontMetrics().horizontalAdvance("100%") + 12)
+        self.framing_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.center = QPushButton("居中")
+        self.center.clicked.connect(lambda: self.framing.setValue(50))
+        for widget in (self.framing_label, self.framing, self.framing_value, self.center):
+            header.addWidget(widget)
+            widget.setEnabled(False)
+        layout.addLayout(header)
+        self.screen_mode.toggled.connect(self.update_screen_preview)
+        self.framing.valueChanged.connect(self.adjust_framing)
+        self._screen = None
         body = QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body, 1)
@@ -507,6 +553,7 @@ class PreviewPage(QWidget):
         scene = job.scene
         self.canvas.set_scene(scene, job.texture)
         self.photo.set_image(job.original)
+        self.framing.setValue(scene.framing)
         self.motion.setEnabled(True)
         self.static.setEnabled(not job.original.isNull())
         self.static.setToolTip("此作品缺少可用的静态原图，请用新版本重新导出。" if job.original.isNull() else "")
@@ -533,8 +580,42 @@ class PreviewPage(QWidget):
             size = QSize(camera["width"], camera["height"])
         else:
             size = QSize()
-        self.area.set_source_size(size)
+        self.screen_mode.setEnabled(not size.isEmpty())
+        monitor = self.screen().size()
+        screen_mode = self.screen_mode.isChecked() and not size.isEmpty()
+        difference = size.width() * monitor.height() - size.height() * monitor.width()
+        # 系统使用分数缩放时，屏幕逻辑尺寸可能有一像素取整偏差。
+        adjustable = screen_mode and abs(difference) > max(size.width(), size.height())
+        if not screen_mode:
+            self.framing_label.setText("显示区域")
+        elif not adjustable:
+            self.framing_label.setText("与屏幕等比")
+        else:
+            self.framing_label.setText("显示区域　左 → 右" if difference > 0 else "显示区域　上 → 下")
+        for widget in (self.framing_label, self.framing, self.framing_value, self.center):
+            widget.setEnabled(adjustable)
+        self.area.set_source_size(monitor if adjustable else size)
+        self.adjust_framing(self.framing.value())
         self.stack.setCurrentWidget(current)
+
+    def adjust_framing(self, value):
+        self.framing_value.setText(f"{value}%")
+        self.photo.framing = value if self.framing.isEnabled() else None
+        self.photo.update()
+        if self.canvas:
+            self.canvas.framing = value if self.framing.isEnabled() else 50
+            self.canvas.update()
+
+    def update_screen_preview(self):
+        self.show_preview(self.stack.currentWidget())
+
+    def screen_changed(self, screen):
+        if self._screen:
+            self._screen.geometryChanged.disconnect(self.update_screen_preview)
+        self._screen = screen
+        if screen:
+            screen.geometryChanged.connect(self.update_screen_preview)
+            self.update_screen_preview()
 
     def check_context(self):
         if self.canvas.isVisible() and not self.canvas.isValid():
@@ -576,8 +657,18 @@ class PreviewPage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        handle = self.window().windowHandle()
+        if handle:
+            handle.screenChanged.connect(self.screen_changed)
+            self.screen_changed(handle.screen())
         if self.pending_latest and self.latest and self.latest.exists():
             self.open_project(self.latest)
+
+    def hideEvent(self, event):
+        if self._screen:
+            self.window().windowHandle().screenChanged.disconnect(self.screen_changed)
+            self.screen_changed(None)
+        super().hideEvent(event)
 
     def shutdown(self):
         if self.job is not None:

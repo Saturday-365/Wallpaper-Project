@@ -74,6 +74,11 @@ class ExportProgressTest(unittest.TestCase):
             self.assertEqual(properties["detail"]["value"], 80)
             self.assertEqual(properties["detail"]["order"], 3)
             self.assertEqual(properties["detail"]["condition"], smoothing["condition"])
+            framing = properties["framing"]
+            self.assertEqual((framing["type"], framing["min"], framing["value"], framing["max"]),
+                             ("slider", 0, 50, 100))
+            self.assertNotIn("condition", framing)
+            self.assertEqual(framing["order"], 4)
             html = archive.read(title + "/index.html")
             self.assertLess(html.index(b'texture.js'), html.index(b'viewer.js'))
             self.assertIn(b'data:image/jpeg;base64,', archive.read(title + "/texture.js"))

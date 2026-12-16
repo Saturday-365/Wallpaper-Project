@@ -143,3 +143,28 @@ test('一次属性变更只刷新一次，过滤重复值、无效值和越界�
     assert.equal(env.frames, 1);
     assert.equal(vm.runInContext('strength === 0 && smoothing === .4 && detail === 1', env), true);
 });
+
+test('显示区域只移动铺满后超出的宽或高，不使用防露边余量', () => {
+    const camera = {width: 1600, height: 900};
+    const offset = (w, h, position) => Array.from(context.framingOffset(w, h, camera, position), n => n || 0);
+    assert.deepEqual(offset(720, 540, 0), [120, 0]);
+    assert.deepEqual(offset(720, 540, 1), [-120, 0]);
+    assert.deepEqual(offset(1280, 540, .25), [0, 45]);
+    assert.deepEqual(offset(1280, 540, 1), [0, -90]);
+    assert.deepEqual(offset(720, 540, .5), [0, 0]);
+    assert.deepEqual(offset(960, 540, 1), [0, 0]);
+});
+
+test('静态和视差共用取景位置，单独调整位置不改变视差强度', () => {
+    const env = vm.createContext({window: {}, document: {querySelector: () => ({style: {}, getAttribute: () => true})}});
+    vm.runInContext(source, env);
+    const apply = env.window.wallpaperPropertyListener.applyUserProperties;
+    const state = () => vm.runInContext('JSON.stringify([still, framing, original.style.objectPosition, strength])', env);
+    apply({framing: {value: 25}, displaymode: {value: 'static'}});
+    assert.equal(state(), '[true,0.25,"25% 25%",0.5]');
+    apply({framing: {value: 120}});
+    apply({displaymode: {value: 'parallax'}});
+    assert.equal(state(), '[false,1,"100% 100%",0.5]');
+    apply({framing: {value: -20}});
+    assert.equal(state(), '[false,0,"0% 0%",0.5]');
+});

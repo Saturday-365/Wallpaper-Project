@@ -18,6 +18,7 @@ class Scene:
     original: bytes = b""
     smoothing: int = 0
     detail: int = 0
+    framing: int = 50
 
 
 def read_original(source, size):
@@ -80,7 +81,8 @@ def read_scene(manifest, stream, fallback, cancelled):
 
     # 旧作品初次预览保持原有覆盖范围，也可在工作台临时试调。
     return Scene(str(project.get("title") or fallback), camera, slider("parallax", 50),
-                 bytes(data), smoothing=slider("smoothing", 0), detail=slider("detail", 0))
+                 bytes(data), smoothing=slider("smoothing", 0), detail=slider("detail", 0),
+                 framing=slider("framing", 50))
 
 
 def load_scene(path, cancelled=lambda: False):

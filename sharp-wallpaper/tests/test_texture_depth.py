@@ -104,3 +104,25 @@ class TextureDepthTest(unittest.TestCase):
         for a, b in zip(mixed, mixed[1:]):
             self.assertLessEqual(abs(a - b), 5)
             self.assertLessEqual(b, a + 1)
+
+    def test_framing_translates_scene_and_texture_without_moving_depth_map(self):
+        canvas = self.canvas
+        canvas.resize(128, 128)
+        self.texture.fill(QColor(120, 120, 120))
+        # 在原片左侧放一条亮带。偏移取景时，纹理应随几何一起平移。
+        for x in range(56, 76):
+            for y in range(128):
+                self.texture.setPixelColor(x, y, QColor(240, 240, 240))
+        canvas.set_scene(overlap_scene(), self.texture)
+        canvas.framing = 50
+        centered = canvas.grabFramebuffer()
+        ref_id = canvas.reference.texture()
+        canvas.framing = 0
+        left = canvas.grabFramebuffer()
+        canvas.framing = 100
+        right = canvas.grabFramebuffer()
+        self.assertGreater(left.pixelColor(left.rect().center()).red(),
+                           right.pixelColor(right.rect().center()).red() + 40)
+        self.assertEqual(canvas.reference.texture(), ref_id)
+        canvas.framing = 50
+        self.assertEqual(canvas.grabFramebuffer(), centered)

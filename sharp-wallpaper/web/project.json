@@ -5,7 +5,8 @@
   "general": {
     "properties": {
       "parallax": { "type": "slider", "text": "鼠标视差强度", "value": 50, "min": 0, "max": 100, "order": 0 },
-      "smoothing": { "type": "slider", "text": "颗粒抑制", "value": 60, "min": 0, "max": 100, "order": 1 }
+      "smoothing": { "type": "slider", "text": "颗粒抑制", "value": 60, "min": 0, "max": 100, "order": 1 },
+      "framing": { "type": "slider", "text": "显示区域（左 / 上 → 右 / 下）", "value": 50, "min": 0, "max": 100, "order": 4 }
     }
   }
 }

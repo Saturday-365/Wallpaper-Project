@@ -33,6 +33,14 @@ class PreviewTest(unittest.TestCase):
                 self.assertEqual(scene.camera["maxPixels"], 1920 * 1080)
                 self.assertEqual(scene.smoothing, 0)
                 self.assertEqual(scene.detail, 0)
+                self.assertEqual(scene.framing, 50)
+
+    def test_framing_defaults_and_limits(self):
+        for value, expected in [(0, 0), (78, 78), (120, 100), (-1, 0), (None, 50)]:
+            with self.subTest(value=value):
+                project = {"type": "web", "general": {"properties": {"framing": {"value": value}}}}
+                (self.root / "project.json").write_text(json.dumps(project), encoding="utf8")
+                self.assertEqual(load_scene(self.root).framing, expected)
 
     def test_smoothing_is_independent_of_motion(self):
         for value, expected in [(60, 60), (0, 0), (135, 100), (-5, 0), (None, 0)]:
