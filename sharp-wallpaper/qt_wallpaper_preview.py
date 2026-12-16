@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 import struct
 
-from PySide6.QtCore import QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QRectF, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QImage, QPainter, QSurfaceFormat
 from PySide6.QtOpenGL import (
     QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat,
@@ -47,18 +47,39 @@ class PhotoCanvas(QWidget):
     def __init__(self):
         super().__init__()
         self.image = QImage()
+        self._preview = QImage()
+        self._preview_key = None
+
+    def set_image(self, image):
+        self.image = image
+        self._preview = QImage()
+        self._preview_key = None
+        self.update()
+
+    def _scaled_photo(self):
+        # 只靠画笔直接缩小大图会漏采细节。先按屏幕实际像素做平滑缩小，重绘时复用。
+        pixels = self.size() * self.devicePixelRatioF()
+        key = (self.image.cacheKey(), pixels)
+        if key != self._preview_key:
+            if pixels.width() < self.image.width() and pixels.height() < self.image.height():
+                self._preview = self.image.scaled(pixels, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                                  Qt.TransformationMode.SmoothTransformation)
+            else:
+                self._preview = self.image
+            self._preview_key = key
+        return self._preview
 
     def paintEvent(self, event):
-        if self.image.isNull():
+        if self.image.isNull() or self.size().isEmpty():
             return
+        photo = self._scaled_photo()
         # 对齐网页的 object-fit: cover，保持原比例居中填满窗口。
-        size = self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+        scale = min(photo.width() / self.width(), photo.height() / self.height())
+        source = QRectF(0, 0, self.width() * scale, self.height() * scale)
+        source.moveCenter(QRectF(photo.rect()).center())
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            target = self.rect()
-            target.setSize(size)
-            target.moveCenter(self.rect().center())
-            painter.drawImage(target, self.image)
+            painter.drawImage(QRectF(self.rect()), photo, source)
 
 
 class SceneCanvas(QOpenGLWidget):
@@ -387,7 +408,7 @@ class PreviewPage(QWidget):
         self.loaded = job.path
         scene = job.scene
         self.canvas.set_scene(scene, job.texture)
-        self.photo.image = job.original
+        self.photo.set_image(job.original)
         self.motion.setEnabled(True)
         self.static.setEnabled(not job.original.isNull())
         self.static.setToolTip("此作品缺少可用的静态原图，请用新版本重新导出。" if job.original.isNull() else "")
