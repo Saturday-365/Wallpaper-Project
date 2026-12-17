@@ -15,7 +15,7 @@
 
 ## Qt 制作界面
 
-源码版 v2.1.0 以柔光底图、半透明面板和分段导航呈现五个页面，按 `Ctrl+1` 到 `Ctrl+5` 可直接切换。右上角显示两个模型的就绪数量，悬停查看各自状态，点击进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
+源码版 v2.1.1 以柔光底图、半透明面板和分段导航呈现五个页面，按 `Ctrl+1` 到 `Ctrl+5` 可直接切换。右上角显示两个模型的就绪数量，悬停查看各自状态，点击进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 
@@ -147,6 +147,8 @@ v1.9.1 的“场景编码”控制 SHARP 的分块图像编码。默认自动选
 3. 导入照片，选比例、长边下限和原片位置。建议用简短英文描述环境和光线，例如 `warm light from the left, a blurred bookshelf in the background`。随机种子留空可换一种结果，输入上次完成提示中的种子可在相同环境下复试。
 4. 点击“扩图并保存 PNG”。以约百万像素的工作画布同时生成各边内容，放大后仅在原片外校正接缝，最后将转正后的原片按原像素贴回。4K 是输出画布尺寸。新增区域细节受生成分辨率限制，人物肢体、直线或接缝可能不自然。结果不满意时可更换种子或描述，输出自动编号，不覆盖原文件。
 
+v2.1.1 在原片外最多 48 像素的范围内平滑衔接原片纹理，减轻墙面、招牌等区域的亮线。原片内部保持逐像素一致。若直线在原片边界处截断，扩展部分仍可能出现局部折角。
+
 SDXL 只负责扩图。制作空间壁纸的遮挡补全仍使用 LaMa。顶部模型状态统计 SHARP 和 LaMa，SDXL 在扩图页独立安装。
 
 ### LaMa 快速补边
@@ -216,7 +218,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 2.0.0
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。新版 ZIP 完整性和安装程序文件头检查通过、两个文件均放入 `dist` 后，构建脚本会清理该目录顶层严格匹配工作台命名的低版本安装包和便携包。需要留档时请先移入子目录。模型、设置、作品和其他文件不在清理范围内。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。

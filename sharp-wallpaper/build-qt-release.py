@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 LAUNCHER = "空间壁纸工作台.exe"
 
 

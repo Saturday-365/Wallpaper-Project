@@ -62,6 +62,12 @@ def composite(photo, generated, size, offset):
 
     error = tone(perimeter(original)) - tone(perimeter(image.crop((x, y, x+w, y+h))))
     band = min(384, max(16, min(w, h)//4))
+    feather = min(w-1, h-1, 48, max(4, min(w, h)//48))
+
+    def reflected(coords, limit):
+        indices = np.where(coords < 0, -coords-1, np.where(coords >= limit, 2*limit-1-coords, coords))
+        return indices.clip(0, limit-1)
+
     levels = []
     for sigma in (2, 12, 48):
         low = gaussian_filter1d(error, sigma, axis=0, mode="wrap")
@@ -86,8 +92,15 @@ def composite(photo, generated, size, offset):
             for values, radius in levels:
                 weight = np.exp(-distance/radius) * np.clip(2-2*distance/band, 0, 1)
                 pixels += values[index] * weight[..., None]
-            pixels = np.exp(pixels) - 4.
-            image.paste(Image.fromarray(pixels.clip(0, 255).round().astype(np.uint8)), box)
+            pixels = (np.exp(pixels) - 4.).clip(0, 255)
+            # 解码器有时在遮罩边界产生亮线。只在外侧窄带延续原片纹理，四角同时反射两轴。
+            if distance.min() < feather:
+                i, j = reflected(dx, w), reflected(dy, h)
+                patch = original.crop((int(i.min()), int(j.min()), int(i.max()+1), int(j.max()+1)))
+                edge = np.asarray(patch)[j-j.min(), i-i.min()]
+                t = np.minimum(distance / feather, 1.)
+                pixels = edge + (pixels-edge) * (t*t*(3.-2.*t))[..., None]
+            image.paste(Image.fromarray(pixels.round().astype(np.uint8)), box)
     if photo.mode == "RGBA":
         image = image.convert("RGBA")
     image.paste(photo, offset)

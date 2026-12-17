@@ -85,6 +85,26 @@ class ExpandTest(unittest.TestCase):
             if x:
                 self.assertEqual(output.getpixel((x-1, y))[:3], src.getpixel((0, 0))[:3])
 
+    def test_sdxl_bright_seam_stays_outside_original(self):
+        from export_wallpaper import RUNTIME
+        from sdxl_expand import composite
+        site = str(RUNTIME / "venv/Lib/site-packages")
+        sys.path.append(site)
+        self.addCleanup(sys.path.remove, site)
+        src = Image.frombytes("RGB", (32, 48), bytes(range(256))*18)
+        generated = Image.new("RGB", (160, 176), "white")
+        generated.paste("black", (64, 64, 96, 112))
+        result = composite(src, generated, generated.size, (64, 64))
+        self.assertEqual(result.crop((64, 64, 96, 112)).tobytes(), src.tobytes())
+        # 模拟生成画面沿原片边缘突然变亮。检查四边紧邻像素和远处的生成内容。
+        for i in range(src.width):
+            self.assertEqual(result.getpixel((64+i, 63)), src.getpixel((i, 0)))
+            self.assertEqual(result.getpixel((64+i, 112)), src.getpixel((i, 47)))
+        for i in range(src.height):
+            self.assertEqual(result.getpixel((63, 64+i)), src.getpixel((0, i)))
+            self.assertEqual(result.getpixel((96, 64+i)), src.getpixel((31, i)))
+        self.assertEqual(result.getpixel((0, 0)), (255, 255, 255))
+
     def test_local_installer_resumes_and_rejects_wrong_hash(self):
         import hashlib
         import io
