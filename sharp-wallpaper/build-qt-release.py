@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -123,7 +123,7 @@ def build(version):
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
             "SHARP 用于空间重建，LaMa 用于智能扩图和遮挡补全。可在制作页点“扩展原图”，在预览页拖入项目文件夹或 ZIP。\n"
-            "视差动画下可调节“颗粒抑制”和“原图纹理”，新作品默认 60% 和 80%。两项设为 0 可对照旧版效果。工作台的调整只影响本次预览。\n"
+            "默认轻量视差，30 帧上限。分层视差下可调节“颗粒抑制”和“原图纹理”，新作品默认 60% 和 80%。两项设为 0 可对照旧版效果。工作台的调整只影响本次预览。\n"
             "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
             "Qt、PySide6、Shiboken 使用动态链接；许可文本位于 runtime/licenses，组件版本见包内元数据。\n"

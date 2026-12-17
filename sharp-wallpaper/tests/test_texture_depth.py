@@ -46,6 +46,23 @@ class TextureDepthTest(unittest.TestCase):
         self.texture = QImage(256, 128, QImage.Format.Format_RGB32)
         self.texture.fill(QColor(160, 160, 160))
 
+    def test_light_motion_reuses_depth_and_keeps_luminance(self):
+        canvas = self.canvas
+        canvas.set_scene(overlap_scene(), self.texture)
+        canvas.lightweight = True
+        canvas.detail = 0
+        center = canvas.grabFramebuffer()
+        depth = canvas.reference.texture()
+        for x in (-1., -.01, .01, 1., 0.):
+            canvas.mouse = (x, x/2)
+            image = canvas.grabFramebuffer()
+            self.assertEqual(canvas.reference.texture(), depth)
+            self.assertEqual(image, center)
+            self.assertAlmostEqual(image.pixelColor(image.rect().center()).red(), 160, delta=1)
+        self.assertEqual(canvas.gl.glGetError(), 0)
+        canvas.lightweight = False
+        self.assertNotEqual(canvas.grabFramebuffer(), center)
+
     def test_occluded_background_does_not_receive_foreground_texture(self):
         canvas = self.canvas
         canvas.set_scene(overlap_scene(), self.texture)

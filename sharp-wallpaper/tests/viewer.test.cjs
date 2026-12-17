@@ -181,3 +181,28 @@ test('静态和视差共用取景位置，单独调整位置不改变视差强�
     apply({framing: {value: -20}});
     assert.equal(state(), '[false,0,"0% 0%",0.5]');
 });
+
+test('持续移动时按时间限帧，不随显示器刷新率增加绘制量', () => {
+    for (const hz of [60, 120, 144, 165, 240]) {
+        for (const rate of [15, 24, 30, 60]) {
+            const tick = context.frameClock();
+            let draws = 0;
+            for (let i = 0; i < hz*5; i++) if (tick(i*1000/hz, rate)) draws++;
+            assert.ok(Math.abs(draws - rate*5) <= 1, [hz, rate, draws].join('/'));
+            assert.ok(tick(6000, rate) > 0);
+            assert.equal(tick(6001, rate), 0);
+        }
+    }
+});
+
+test('播放方式与帧率独立设置，未知值保持原状', () => {
+    const env = vm.createContext({window: {}, document: {querySelector: () => ({})}});
+    vm.runInContext(source, env);
+    const listener = env.window.wallpaperPropertyListener;
+    assert.ok(vm.runInContext('light && fps === 30', env));
+    listener.applyUserProperties({fps:{value:'15'}, renderer:{value:'layers'}});
+    listener.applyUserProperties({fps:{value:-1}, renderer:{value:'other'}});
+    assert.ok(vm.runInContext('!light && fps === 15', env));
+    listener.setPaused(true);
+    assert.ok(vm.runInContext('paused', env));
+});

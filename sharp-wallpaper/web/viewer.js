@@ -12,6 +12,24 @@ let refresh = () => {};
 let updateTexture = () => {};
 let sceneStatus = statusText.textContent;
 let still = false;
+let light = true;
+let fps = 30;
+let paused = false;
+
+// 使用渲染时间戳限帧，保留不足一帧的余量，兼容 60、144、165 Hz 和引擎自带的限帧。
+function frameClock() {
+    let last = -Infinity, due = -Infinity;
+    return (now, rate) => {
+        if (!Number.isFinite(now)) return .35;
+        if (now + .25 < due) return 0;
+        const interval = 1000 / rate;
+        const dt = Math.min(50, now - last);
+        due = Math.max(due + interval, now + interval * .5);
+        if (now - last > 2 * interval) due = now + interval;
+        last = now;
+        return 1 - Math.pow(.65, dt * .06);
+    };
+}
 
 function showSceneError(message) {
     sceneStatus = message;
@@ -36,7 +54,15 @@ original.onerror = () => {
     if (still) statusText.textContent = '静态原图缺失或损坏，请切回视差动画或重新导出。';
 };
 window.wallpaperPropertyListener = {
+    setPaused(value) {
+        paused = !!value;
+        refresh();
+    },
     applyUserProperties(properties) {
+        const renderer = properties.renderer?.value;
+        const nextLight = renderer === 'light' ? true : renderer === 'layers' ? false : light;
+        const rate = Number(properties.fps?.value);
+        const nextFps = [15,24,30,60].includes(rate) ? rate : fps;
         const nextStill = properties.displaymode ? properties.displaymode.value === 'static' : still;
         const slider = (key, current) => {
             const value = Number(properties[key]?.value);
@@ -46,12 +72,14 @@ window.wallpaperPropertyListener = {
         const nextSmoothing = slider('smoothing', smoothing);
         const nextDetail = slider('detail', detail);
         const nextFraming = slider('framing', framing);
-        if (nextStill === still && nextStrength === strength &&
+        if (nextLight === light && nextFps === fps && nextStill === still && nextStrength === strength &&
             nextSmoothing === smoothing && nextDetail === detail && nextFraming === framing) return;
         if (nextFraming !== framing) {
             framing = nextFraming;
             original.style.objectPosition = `${framing*100}% ${framing*100}%`;
         }
+        light = nextLight;
+        fps = nextFps;
         strength = nextStrength;
         smoothing = nextSmoothing;
         detail = nextDetail;
@@ -259,7 +287,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail',
-            'nearDepth','depthPass','referenceDepth','frameOffset','photoLod'].map(
+            'nearDepth','depthPass','referenceDepth','frameOffset','photoLod','lightweight'].map(
             key => [key, gl.getUniformLocation(program, key)]));
         gl.uniform1i(uniforms.referenceDepth, 1);
         gl.uniform1f(uniforms.nearDepth, camera.nearDepth);
@@ -269,12 +297,14 @@ function loadSharpScene(camera, byteLength, chunks) {
         const reference = createReferenceDepth(gl, camera, maxPixels);
         const sampler = createPhotoSampler(gl, window.sharpTexture, () => refresh());
         updateTexture = () => {
-            const enabled = !still && detail > 0 && reference.available();
+            const enabled = !still && (light || detail > 0) && reference.available();
             sampler.setEnabled(enabled);
             if (!enabled) reference.release();
         };
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
-        function render(w, h, depthPass, weight) {
+        const clock = frameClock();
+        function render(w, h, depthPass, weight, fast = false) {
+            gl.uniform1i(uniforms.lightweight, fast ? 1 : 0);
             const scale = 1.04*Math.max(w/camera.width, h/camera.height);
             const sx = depthPass ? w/camera.width : scale;
             const sy = depthPass ? h/camera.height : scale;
@@ -288,17 +318,25 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.uniform2f(uniforms.sampleStep, sx*camera.width/768, sy*camera.height/768);
             gl.uniform1f(uniforms.smoothing, smoothing);
             gl.uniform1f(uniforms.detail, weight);
-            if (weight > 0) gl.uniform1f(uniforms.photoLod, sampler.lod(sx*camera.width, sy*camera.height));
+            if (weight > 0 || fast) gl.uniform1f(uniforms.photoLod, sampler.lod(sx*camera.width, sy*camera.height));
             gl.uniform2f(uniforms.focal, sx*camera.fx, sy*camera.fy);
             gl.uniform2f(uniforms.principal, w/2+sx*(camera.cx-camera.width/2), h/2+sy*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, depthPass ? 0 : eyeX*camera.nearDepth*0.026,
                 depthPass ? 0 : eyeY*camera.nearDepth*0.018);
-            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
+            if (fast) {
+                gl.disable(gl.BLEND);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                gl.enable(gl.BLEND);
+            } else {
+                gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
+            }
         }
         const drawDepth = (w, h) => render(w, h, true, 0);
-        function draw() {
+        function draw(now) {
             frame = 0;
-            if (still || document.hidden) return;
+            if (still || paused || document.hidden) return;
+            const step = clock(now, fps);
+            if (!step) return refresh();
             // 控制像素总量，鼠标静止后停止绘制。
             const ratio = Math.min(devicePixelRatio || 1, Math.sqrt(maxPixels/(innerWidth*innerHeight)),
                 maxViewport[0]/innerWidth, maxViewport[1]/innerHeight);
@@ -306,26 +344,27 @@ function loadSharpScene(camera, byteLength, chunks) {
             const h = Math.max(1, Math.min(Math.floor(maxPixels/w), Math.floor(innerHeight*ratio)));
             if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
             const targetX = mouseX*strength, targetY = mouseY*strength;
-            eyeX += (targetX-eyeX)*0.35;
-            eyeY += (targetY-eyeY)*0.35;
+            eyeX += (targetX-eyeX)*step;
+            eyeY += (targetY-eyeY)*step;
             if (Math.abs(targetX-eyeX)+Math.abs(targetY-eyeY) <= 0.001) {
                 eyeX = targetX;
                 eyeY = targetY;
             }
             // 显卡无法分配深度图时回退到纯高斯，避免把遮挡物贴到背景。
             if (sampler.ready() && !reference.prepare(smoothing, drawDepth)) sampler.setEnabled(false);
-            blendTarget.begin(w, h, smoothing > 0);
-            render(w, h, false, sampler.ready() ? detail : 0);
+            const fast = light && sampler.ready();
+            blendTarget.begin(w, h, !fast && smoothing > 0);
+            render(w, h, false, sampler.ready() ? detail : 0, fast);
             blendTarget.present();
             if (eyeX !== targetX || eyeY !== targetY) refresh();
         }
         refresh = () => {
             if (still) blendTarget.release();
-            if ((still || document.hidden) && frame) {
+            if ((still || paused || document.hidden) && frame) {
                 cancelAnimationFrame(frame);
                 frame = 0;
             }
-            if (!still && !frame && !document.hidden) frame = requestAnimationFrame(draw);
+            if (!still && !paused && !frame && !document.hidden) frame = requestAnimationFrame(draw);
         };
         function move(x, y) {
             if (x === mouseX && y === mouseY) return;

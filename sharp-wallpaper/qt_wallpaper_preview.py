@@ -153,6 +153,9 @@ class SceneCanvas(QOpenGLWidget):
         self.setFormat(fmt)
         self.setMouseTracking(True)
         self.scene = None
+        self.lightweight = False
+        self.motion_timer = QTimer(self, singleShot=True, interval=33)
+        self.motion_timer.timeout.connect(self.update)
         self.strength = 50
         self.smoothing = 0
         self.detail = 0
@@ -199,7 +202,7 @@ class SceneCanvas(QOpenGLWidget):
         self.program.setAttributeBuffer(4, 0x1406, 0, 2)
         self.uniforms = {name: self.program.uniformLocation(name)
                          for name in ("viewport", "principal", "focal", "eye", "sampleStep", "smoothing",
-                                      "detail", "nearDepth", "depthPass", "referenceDepth", "frameOffset", "photoLod")}
+                                      "detail", "nearDepth", "depthPass", "referenceDepth", "frameOffset", "photoLod", "lightweight")}
         self.gl.glUniform1i(self.uniforms["referenceDepth"], 1)
         self.vao.release()
         self.ready = True
@@ -207,6 +210,7 @@ class SceneCanvas(QOpenGLWidget):
     def set_scene(self, scene, texture=None):
         self.scene = scene
         self.texture = texture if texture is not None else QImage()
+        self.lightweight = scene.lightweight
         self.detail = scene.detail
         self.uploaded = False
         self.mouse = (0., 0.)
@@ -222,8 +226,8 @@ class SceneCanvas(QOpenGLWidget):
         mouse = (2 * pos.x() / max(1, self.width()) - 1, 2 * pos.y() / max(1, self.height()) - 1)
         if mouse != self.mouse:
             self.mouse = mouse
-            if self.strength:
-                self.update()
+            if self.strength and not self.motion_timer.isActive():
+                self.motion_timer.start()
 
     def leaveEvent(self, event):
         self.mouse = (0., 0.)
@@ -248,7 +252,7 @@ class SceneCanvas(QOpenGLWidget):
 
     def bind_target(self, w, h, downscaled):
         # 与 WebGL 一致，最多分配一张 4K 半精度缓冲；失败时保留原有画布上限。
-        precise = self.half_float and self.smoothing > 0 and w * h <= 3840 * 2160
+        precise = not self.lightweight and self.half_float and self.smoothing > 0 and w * h <= 3840 * 2160
         if not precise and not downscaled:
             self.scaled = None
             return True
@@ -312,7 +316,7 @@ class SceneCanvas(QOpenGLWidget):
             return
         self.program.bind()
         self.vao.bind()
-        if not self.uploaded or not self.detail:
+        if not self.uploaded or not (self.detail or self.lightweight):
             self.reference = None
             if self.photo_texture:
                 self.photo_texture.destroy()
@@ -336,7 +340,7 @@ class SceneCanvas(QOpenGLWidget):
         # 背景保持不透明，避免 Qt 再次按半透明窗口合成高斯点。
         gl.glBlendFuncSeparate(0x0302, 0x0303, 1, 0x0303)
         gl.glUniform1f(self.uniforms["nearDepth"], camera["nearDepth"])
-        if self.detail and self.reference_supported and not self.texture.isNull():
+        if (self.detail or self.lightweight) and self.reference_supported and not self.texture.isNull():
             if not self.photo_texture:
                 tex = QOpenGLTexture(self.texture)
                 tex.setMinificationFilter(QOpenGLTexture.Filter.LinearMipMapLinear)
@@ -383,7 +387,9 @@ class SceneCanvas(QOpenGLWidget):
         gl.glUniform1i(self.uniforms["depthPass"], int(depth_pass))
         gl.glUniform2f(self.uniforms["frameOffset"], dx, dy)
         gl.glUniform1f(self.uniforms["detail"], detail)
-        if detail:
+        fast = self.lightweight and not depth_pass and self.photo_texture is not None
+        gl.glUniform1i(self.uniforms["lightweight"], int(fast))
+        if detail or fast:
             # 取景只改变位置，缩略层级取决于实际上传的纹理和整张照片的投影尺寸。
             ratio = max(1., self.photo_texture.width() / (sx * camera["width"]),
                         self.photo_texture.height() / (sy * camera["height"]))
@@ -396,7 +402,12 @@ class SceneCanvas(QOpenGLWidget):
         gl.glUniform2f(self.uniforms["principal"], w / 2 + sx * (camera["cx"] - camera["width"] / 2),
                        h / 2 + sy * (camera["cy"] - camera["height"] / 2))
         gl.glUniform2f(self.uniforms["eye"], self.mouse[0] * offset * .026, self.mouse[1] * offset * .018)
-        gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
+        if fast:
+            gl.glDisable(0x0BE2)
+            gl.glDrawArrays(0x0005, 0, 4)
+            gl.glEnable(0x0BE2)
+        else:
+            gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
 
 
 class EmptyPreview(QPushButton):
@@ -501,17 +512,22 @@ class PreviewPage(QWidget):
         controls.addWidget(self.details)
         controls.addSpacing(6)
         modes = QHBoxLayout()
-        self.motion = QPushButton("视差动画")
+        self.light = QPushButton("轻量视差")
+        self.light.setToolTip("使用缓存深度移动原图，省电。分层视差可显示遮挡后方的补全内容。")
+        self.motion = QPushButton("分层视差")
         self.static = QPushButton("静态原图")
         self.modes = QButtonGroup(self)
-        for button in (self.motion, self.static):
+        for button in (self.light, self.motion, self.static):
             button.setCheckable(True)
             button.setObjectName("mode")
             self.modes.addButton(button)
         self.motion.setChecked(True)
+        self.light.setEnabled(False)
         self.motion.setEnabled(False)
         self.static.setEnabled(False)
         self.static.toggled.connect(self.switch_mode)
+        self.light.toggled.connect(self.switch_renderer)
+        modes.addWidget(self.light)
         modes.addWidget(self.motion)
         modes.addWidget(self.static)
         controls.addLayout(modes)
@@ -623,10 +639,11 @@ class PreviewPage(QWidget):
         scene = job.scene
         self.canvas.set_scene(scene, job.texture)
         self.photo.set_image(job.original)
+        self.light.setEnabled(not job.original.isNull())
         self.motion.setEnabled(True)
         self.static.setEnabled(not job.original.isNull())
         self.static.setToolTip("此作品缺少可用的静态原图，请用新版本重新导出。" if job.original.isNull() else "")
-        self.motion.setChecked(True)
+        (self.light if scene.lightweight and self.light.isEnabled() else self.motion).setChecked(True)
         self.show_preview(self.canvas)
         camera = scene.camera
         self.details.setToolTip(scene.title)
@@ -704,10 +721,17 @@ class PreviewPage(QWidget):
     def display_error(self, message):
         self.empty.setText(message)
         self.empty.setAccessibleName(message + "，点击选择其他作品")
+        self.light.setEnabled(False)
         self.motion.setEnabled(False)
         if not self.static.isChecked():
             self.show_preview(self.empty)
             self.set_motion_controls(False)
+
+    def switch_renderer(self, lightweight):
+        if self.canvas:
+            self.canvas.lightweight = lightweight
+            self.canvas.update()
+            self.set_motion_controls(not self.static.isChecked())
 
     def switch_mode(self, still):
         self.show_preview(self.photo if still else self.canvas)
@@ -717,7 +741,7 @@ class PreviewPage(QWidget):
         for widget in (self.strength_label, self.strength, self.smoothing_label, self.smoothing, self.restore):
             widget.setEnabled(enabled)
         for widget in (self.detail_label, self.detail):
-            widget.setEnabled(enabled and not self.photo.image.isNull())
+            widget.setEnabled(enabled and not self.light.isChecked() and not self.photo.image.isNull())
         for slider, value in self.values.items():
             value.setEnabled(slider.isEnabled())
 

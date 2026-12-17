@@ -10,6 +10,7 @@ uniform float nearDepth;
 uniform sampler2D photo;
 uniform highp sampler2D referenceDepth;
 uniform bool depthPass;
+uniform bool lightweight;
 uniform float detail;
 uniform float photoLod;
 uniform float smoothing;
@@ -80,7 +81,26 @@ vec3 blendPhoto(vec3 paint, inout float alpha) {
     return mix(paint, enhanced, confidence * detail);
 }
 
+// 从固定的中心视角深度场反查照片。沿位移积分，避免深度断层处的采样在前后景之间跳动。
+vec3 reproject() {
+    vec2 shift = focal * eye / (nearDepth * sampleStep * 768.);
+    shift = clamp(shift, vec2(-.015), vec2(.015));
+    float depth = 0.;
+    for (int i = 0; i < 9; ++i) {
+        float t = (float(i) + .5) / 9.;
+        vec2 uv = photoUV + (1.5 * t - .12) * shift;
+        vec2 ref = textureLod(referenceDepth, vec2(uv.x, 1. - uv.y), 0.).rg;
+        float z = clamp(ref.x / max(.001, ref.y), .05, 1.22);
+        depth += mix(.65, z, smoothstep(.02, .5, ref.y));
+    }
+    return textureLod(photo, photoUV + shift * (depth / 9.), photoLod).rgb;
+}
+
 void main() {
+    if (lightweight) {
+        result = vec4(reproject(), 1.);
+        return;
+    }
     float radius2 = dot(delta,delta);
     if (radius2 > 9.) discard;
     float alpha = tint.a * exp(-0.5*radius2);

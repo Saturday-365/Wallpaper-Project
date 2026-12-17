@@ -221,11 +221,23 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None, back
             "options": [{"label": "视差动画", "value": "parallax"}, {"label": "静态原图", "value": "static"}],
         }
         properties["detail"] = {"type": "slider", "text": "原图纹理", "value": 80, "min": 0, "max": 100}
+        animated = "displaymode.value === 'parallax'"
+        properties["renderer"] = {
+            "type": "combo", "text": "播放方式", "value": "light", "order": 5, "condition": animated,
+            "options": [{"label": "轻量视差 · 省电", "value": "light"},
+                        {"label": "分层视差 · 三维遮挡", "value": "layers"}],
+        }
+        properties["fps"] = {
+            "type": "combo", "text": "帧率上限", "value": "30", "order": 6, "condition": animated,
+            "options": [{"label": f"{fps} 帧/秒", "value": str(fps)} for fps in (15, 24, 30, 60)],
+        }
+        properties["detail"]["condition"] = animated + " && renderer.value === 'layers'"
         page = project / "index.html"
         html = page.read_text("utf-8").replace('<!-- PHOTO_TEXTURE -->', '<script src="texture.js"></script>')
         page.write_text(html, "utf-8")
         for order, key in enumerate(("parallax", "smoothing", "detail"), 1):
-            properties[key].update(order=order, condition="displaymode.value === 'parallax'")
+            properties[key]["order"] = order
+            properties[key].setdefault("condition", animated)
         config.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         artifact, suffix = project, ""
         if mode == "zip":

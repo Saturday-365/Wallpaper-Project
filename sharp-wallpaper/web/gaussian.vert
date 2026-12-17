@@ -8,6 +8,7 @@ uniform float nearDepth;
 uniform vec2 sampleStep;
 uniform float smoothing;
 uniform float detail;
+uniform bool lightweight;
 out vec2 delta;
 out vec2 photoUV;
 flat out float motionWeight;
@@ -15,6 +16,13 @@ flat out vec2 depthMotion;
 flat out vec4 tint;
 flat out float occluder;
 void main() {
+    // 轻量模式只绘制覆盖画布的四个顶点。取景和原片缩放与三维模式一致。
+    if (lightweight) {
+        vec2 pos = corner / 3.;
+        gl_Position = vec4(pos * vec2(1., -1.), 0., 1.);
+        photoUV = (pos * viewport * .5 - frameOffset) / (sampleStep * 768.) + .5;
+        return;
+    }
     vec3 p = center - vec3(eye, 0.);
     vec2 projected = principal + focal * p.xy / p.z;
     // 附加背景薄片用负的 Z 方差记录前景逆深度，负的 X 方差标记离群点。
@@ -54,6 +62,10 @@ void main() {
     // 归一化逆深度与单位逆深度对应的像素位移。
     depthMotion = vec2(nearDepth / p.z, length(focal * eye) / nearDepth);
     vec2 fullSize = sampleStep * 768.;
+    // 只放缓轮廓抑制和补层的起步，不改相机位置。避免在高分屏中心几像素内切换前后层。
+    float travel = length(eye) / nearDepth;
+    float start = min(1., 520. / max(focal.x, focal.y));
+    depthMotion.y *= mix(start, 1., smoothstep(0., .006, travel));
     photoUV = (pixel + move - viewport*.5) / fullSize + .5;
     // 从正中缓慢起步，避免纹理在很短的移动距离内骤变。
     motionWeight = smoothstep(0., .01, length(move / fullSize));
