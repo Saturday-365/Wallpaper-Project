@@ -15,7 +15,7 @@
 
 ## Qt 制作界面
 
-下文对应源码版 v1.7.1。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换四个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
+下文对应源码版 v1.8.0。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换五个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 
@@ -112,6 +112,18 @@
 
 同名输出会自动添加编号。模型推理在制作端本地完成，播放端只需要 Wallpaper Engine。
 
+## 智能扩图
+
+在“模型管理”单独下载 [LaMa 补全模型](https://huggingface.co/opencv/inpainting_lama)（约 93 MB，Apache 2.0）。只做扩图无需 SHARP 权重。可通过 `SHARP_LAMA_MODEL` 指定已有模型文件，也可放在运行库下命名为 `lama.onnx`。模型会按固定版本校验 SHA-256，照片只在本机处理。
+
+1. 在“智能扩图”拖入 JPG 或 PNG，也可以选择“使用制作页原图”，此时忽略裁切选区。
+2. 选择 16:9 等预设或填写自定义宽高比。默认向上补到能容纳整张原片的最小整数画布。可将长边下限设为 2560 或 3840，选 16:9 时分别至少为 2560 × 1440 或 3840 × 2160。拖动滑块调整主要扩展方向上的位置。
+3. 蓝色区域为待补区域。点击“扩图并保存 PNG”，完成后可对比原图位置或直接送到制作页。输出重名时自动编号。制作视差壁纸仍需设置“像素上限”，若要保留全部画布像素，选“原图像素”。
+
+原片按 EXIF 转正，保留解码后的 8 位 RGB 或 RGBA 像素。新增区域由 512 × 512 的模型逐段推测，适合天空、墙面或虚化背景。大范围扩图可能出现接缝、重复物体或较软的纹理。画布上限为 8900 万像素。小于 4 像素的补边直接延续边缘颜色。
+
+自动模式优先用 DirectML，失败后切换 CPU。可手动指定 CPU 或 DirectML，指定显卡时遇错会提示。适用于支持 DirectX 12 的 AMD 和 NVIDIA 显卡，本机已实测 Radeon Pro 5500M 与 CPU。完成提示显示实际后端。此设置控制 LaMa。
+
 ## 从源码构建（Windows x64）
 
 安装 64 位 Python 3.12、Git 和 Node.js，在仓库根目录打开 PowerShell。先安装 Qt 界面依赖，再配置推理环境，最后启动工作台。
@@ -124,6 +136,8 @@ $runtime = "output/sharp-runtime"
 py -3.12 -m venv "$runtime/venv"
 git clone --depth 1 https://github.com/apple/ml-sharp.git "$runtime/source/ml-sharp-main"
 & "$runtime/venv/Scripts/python.exe" -m pip install "$runtime/source/ml-sharp-main"
+& "$runtime/venv/Scripts/python.exe" -m pip install scipy
+& "$runtime/venv/Scripts/python.exe" -m pip install --no-deps --target "$runtime/inpaint" onnxruntime-directml==1.23.0 onnx==1.17.0 protobuf==5.29.5
 .\sharp-wallpaper\start-qt.cmd
 ```
 
@@ -165,7 +179,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.7.1
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.8.0
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。新版 ZIP 完整性和安装程序文件头检查通过、两个文件均放入 `dist` 后，构建脚本会清理该目录顶层严格匹配工作台命名的低版本安装包和便携包。需要留档时请先移入子目录。模型、设置、作品和其他文件不在清理范围内。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。

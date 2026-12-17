@@ -1,0 +1,65 @@
+"""扩图的几何、原图保护和推理回退，无需网络或模型。"""
+
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from inpaint import Inpaint
+from outpaint import layout, outpaint, steps
+
+
+class ExpandTest(unittest.TestCase):
+    def test_portrait_and_position(self):
+        self.assertEqual(layout((1080, 1920), (16, 9)), ((3424, 1926), (1172, 3)))
+        self.assertEqual(layout((800, 1000), (1920, 1080), 0, 2560), ((2560, 1440), (0, 220)))
+        self.assertEqual(layout((800, 1000), (16, 9), 100, 2560)[1], (1760, 220))
+        self.assertEqual(layout((1000, 800), (9, 16), 100, 2560), ((1440, 2560), (220, 1760)))
+        self.assertEqual(layout((3840, 2160), (16, 9), 50, 2560)[0], (3840, 2160))
+
+    def test_limits(self):
+        for ratio in [(0, 9), (-1, 2), (1, 9999)]:
+            with self.assertRaises(ValueError):
+                layout((800, 1000), ratio)
+        widths = list(steps(400, 800, 900))
+        self.assertGreater(len(widths), 1)
+        self.assertEqual(sum(widths), 900)
+
+    def test_device_fallback(self):
+        engine = Inpaint.__new__(Inpaint)
+        engine.device = "auto"
+        engine.notify = Mock()
+        engine._session = Mock()
+        engine._fallback(RuntimeError())
+        engine._session.assert_called_once_with(False)
+        self.assertEqual(engine.backend, "CPU")
+        engine.device = "dml"
+        with self.assertRaisesRegex(RuntimeError, "DirectML"):
+            engine._fallback(RuntimeError())
+
+    def test_original_pixels_and_mask(self):
+        # Qt 与推理环境分开安装时从本机 SHARP 运行库载入数值依赖。
+        from export_wallpaper import RUNTIME
+        site = str(RUNTIME / "venv/Lib/site-packages")
+        sys.path.append(site)
+        self.addCleanup(sys.path.remove, site)
+        source = Image.frombytes("RGBA", (104, 151), (bytes(range(256))*246)[:104*151*4])
+        calls = []
+
+        def paint(rgb, mask):
+            self.assertEqual(rgb.size, (512, 512))
+            self.assertEqual(mask.getpixel((511, 0)), 255)
+            self.assertEqual(mask.getpixel((0, 0)), 0)
+            return Image.new("RGB", mask.size, (120, 170, 185))
+
+        for ratio in [(16, 9), (1, 3), (1, 1)]:
+            size, (x, y) = layout(source.size, ratio, 33, 256)
+            output = outpaint(source, ratio, 33, 256, paint, lambda i, total: calls.append((i, total)))
+            self.assertEqual(output.size, size)
+            crop = output.crop((x, y, x+source.width, y+source.height))
+            self.assertEqual(crop.tobytes(), source.tobytes())
+            self.assertEqual(calls[-1], (len(calls), len(calls)))
+            calls.clear()

@@ -50,6 +50,31 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(window.destination.text(), folder)
         self.assertEqual(window.destination.toolTip(), folder)
 
+    def test_expansion_uses_uncropped_photo_and_validates_ratio(self):
+        window = self.window
+        photo = self.temp / "竖幅.png"
+        Image.new("RGB", (800, 1000)).save(photo)
+        window.open_photo(photo)
+        window.ratio.setCurrentText("1:1")
+        page = window.expand
+        window.tabs.setCurrentWidget(page)
+        self.app.processEvents()
+        page.use_current.click()
+        self.assertEqual(page.canvas.size_px, (800, 1000))
+        page.minimum.setCurrentIndex(1)
+        self.assertEqual(page.canvas.target, ((2560, 1440), (880, 220)))
+        page.position.setValue(0)
+        self.assertEqual(page.canvas.target[1], (0, 220))
+        page.ratio.setCurrentText("自定义")
+        page.custom.setText("0:9")
+        self.assertFalse(page.generate.isEnabled())
+        page.custom.setText("21：9")
+        self.assertTrue(page.generate.isEnabled())
+        page.generate.click()
+        self.assertIs(window.tabs.currentWidget(), window.models)
+        self.assertIsNone(window.models.lama.model)
+        self.assertEqual(window.view.crop_pixels()[2:], (800, 800))
+
     def test_model_status_opens_management(self):
         window = self.window
         window.models.idle()

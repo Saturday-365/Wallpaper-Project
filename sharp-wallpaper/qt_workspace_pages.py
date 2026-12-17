@@ -7,10 +7,10 @@ import winreg
 from PySide6.QtCore import QProcess, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from qt_model_worker import CACHED, SIZE
+from qt_model_worker import LAMA, sharp_model
 
 
 def paragraph(text):
@@ -34,8 +34,10 @@ def card(layout):
 class ModelPage(QWidget):
     status_changed = Signal(str)
 
-    def __init__(self):
+    def __init__(self, *, fill=False):
         super().__init__()
+        self.spec = LAMA if fill else sharp_model()
+        self.fill = fill
         self.model = None
         self.operation = None
         self.pausing = False
@@ -43,17 +45,29 @@ class ModelPage(QWidget):
         self.job.readyReadStandardOutput.connect(self.read_lines)
         self.job.finished.connect(self.finished)
         self.job.errorOccurred.connect(self.failed_to_start)
-        page = QVBoxLayout(self)
-        page.setContentsMargins(22, 16, 22, 18)
-        heading = QLabel("模型管理")
-        heading.setObjectName("heading")
-        page.addWidget(heading)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        if fill:
+            page = outer
+        else:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            outer.addWidget(scroll)
+            content = QWidget()
+            scroll.setWidget(content)
+            page = QVBoxLayout(content)
+            page.setContentsMargins(22, 16, 22, 18)
+            heading = QLabel("模型管理")
+            heading.setObjectName("heading")
+            page.addWidget(heading)
         page.setSpacing(16)
         layout = card(page)
-        title = QLabel("SHARP 空间照片模型")
+        title = QLabel("LaMa 画面补全" if fill else "SHARP 空间照片模型")
         title.setObjectName("section")
         layout.addWidget(title)
-        layout.addWidget(paragraph("首次制作需要约 2.81 GB 的模型。已有模型会自动校验，准备好后即可离线制作。"))
+        layout.addWidget(paragraph("扩图使用约 93 MB 的独立模型，下载后可离线使用。" if fill else
+                                   "首次制作需要约 2.81 GB 的模型。已有模型会自动校验，准备好后即可离线制作。"))
         self.state = paragraph("正在检查本机模型…")
         layout.addWidget(self.state)
         self.progress = QProgressBar()
@@ -71,10 +85,13 @@ class ModelPage(QWidget):
         buttons.addWidget(self.recheck)
         buttons.addStretch()
         layout.addLayout(buttons)
-        notice = paragraph("SHARP 模型仅限非商业科学研究和学术开发，许可不包含产品开发。")
-        notice.setObjectName("muted")
-        page.addWidget(notice)
-        page.addStretch()
+        if not fill:
+            notice = paragraph("SHARP 模型仅限非商业科学研究和学术开发，许可不包含产品开发。")
+            notice.setObjectName("muted")
+            page.addWidget(notice)
+            self.lama = ModelPage(fill=True)
+            page.addWidget(self.lama)
+            page.addStretch()
         self.start("check")
 
     def start(self, operation):
@@ -83,16 +100,16 @@ class ModelPage(QWidget):
         self.operation = operation
         self.pausing = False
         self.model = None
-        self.location.setText(f"下载位置　{CACHED}")
+        self.location.setText(f"下载位置　{self.spec.cache}")
         self.recheck.setEnabled(False)
         downloading = operation == "download"
         self.status_changed.emit("模型下载中" if downloading else "正在检查模型…")
         self.action.setText("暂停下载" if downloading else "下载模型")
         self.action.setEnabled(downloading)
-        self.state.setText("正在连接苹果服务器…" if downloading else "正在检查本机模型…")
+        self.state.setText("正在连接模型服务器…" if downloading else "正在检查本机模型…")
         self.progress.setRange(0, 0)
         worker = Path(__file__).with_name("qt_model_worker.py")
-        self.job.start(sys.executable, ["-B", "-X", "utf8", "-u", str(worker), operation])
+        self.job.start(sys.executable, ["-B", "-X", "utf8", "-u", str(worker), operation] + (["lama"] if self.fill else []))
 
     def toggle_download(self):
         if self.operation == "download":
@@ -110,13 +127,13 @@ class ModelPage(QWidget):
             if kind == "BYTES":
                 received = int(value)
                 self.progress.setRange(0, 100)
-                self.progress.setValue(received * 100 // SIZE)
-                self.state.setText(f"已下载 {received / 1048576:,.1f} / {SIZE / 1048576:,.1f} MiB")
+                self.progress.setValue(received * 100 // self.spec.size)
+                self.state.setText(f"已下载 {received / 1048576:,.1f} / {self.spec.size / 1048576:,.1f} MiB")
             elif kind == "STAGE":
                 self.state.setText(value)
             elif kind == "READY":
                 self.model = Path(value)
-                self.state.setText("模型已就绪，可切换到“制作壁纸”。")
+                self.state.setText("模型已就绪，可以扩图。" if self.fill else "模型已就绪，可切换到“制作壁纸”。")
                 self.location.setText(f"正在使用　{value}")
                 self.progress.setRange(0, 100)
                 self.progress.setValue(100)
@@ -144,11 +161,13 @@ class ModelPage(QWidget):
             self.progress.setRange(0, 100)
             self.progress.setValue(0)
         self.action.setText("已安装" if self.model else
-                            ("继续下载" if Path(str(CACHED) + ".part").is_file() else "下载模型"))
+                            ("继续下载" if Path(str(self.spec.cache) + ".part").is_file() else "下载模型"))
         self.action.setEnabled(self.model is None)
         self.recheck.setEnabled(True)
 
     def shutdown(self):
+        if not self.fill:
+            self.lama.shutdown()
         if self.job.state() != QProcess.ProcessState.NotRunning:
             self.pausing = False
             self.job.kill()

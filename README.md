@@ -10,7 +10,7 @@
 
 模型就绪后，拖入照片，填写壁纸名称并导出项目文件夹或 ZIP。可选填固定后缀，重启后仍会保留。在“壁纸预览”和 Wallpaper Engine 的“显示模式”中都可以切换静态原图与视差动画。要在 Wallpaper Engine 中使用，从制作页右上角点击“打开 myprojects”，将解压好的作品文件夹复制进去。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v1.4.3 更新说明](docs/releases/v1.4.3.md)
 
-当前源码版 v1.7.1 减少了鼠标侧移时人像轮廓外的颗粒。预览和新导出的网页壁纸都支持这一改进。上方 v1.4.3 是已发布版本，未包含这些更改。
+当前源码版 v1.8.0 新增离线智能扩图，可完整保留竖幅原片，扩展到自定义比例并导出无损 PNG。支持 DirectML 显卡或 CPU 补图。上方 v1.4.3 是已发布版本，未包含这些更改。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 

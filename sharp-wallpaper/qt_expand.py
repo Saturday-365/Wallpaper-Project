@@ -1,0 +1,344 @@
+"""扩图工作区，预览使用缩略图，推理读取完整原片。"""
+
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, QProcessEnvironment, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSlider,
+    QVBoxLayout, QWidget,
+)
+from PIL import Image
+
+from export_wallpaper import APP_DIR, RUNTIME
+from outpaint import layout
+from qt_design import ChoiceBox, Inspector, PathEdit, paint_welcome
+from qt_workspace_pages import paragraph
+
+
+class ExpansionCanvas(QWidget):
+    dropped = Signal(str)
+    choose = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.setMinimumSize(260, 180)
+        self.photo = self.result = None
+        self.target = None
+
+    def dragEnterEvent(self, event):
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.dropped.emit(event.mimeData().urls()[0].toLocalFile())
+        event.acceptProposedAction()
+
+    def mousePressEvent(self, event):
+        if self.photo is None and event.button() == Qt.MouseButton.LeftButton:
+            self.choose.emit()
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(self.rect()), 18, 18)
+            painter.setClipPath(path)
+            if self.photo is None:
+                paint_welcome(painter, self.rect(), "拖入要扩展的照片", "或点击选择 JPG / PNG")
+                return
+            painter.fillRect(self.rect(), QColor("#161c2b"))
+            (width, height), (left, top) = self.target or (self.size_px, (0, 0))
+            scale = min(self.width() / width, self.height() / height)
+            box = QRectF(0, 0, width * scale, height * scale)
+            box.moveCenter(QRectF(self.rect()).center())
+            if self.result is not None:
+                painter.drawPixmap(box, self.result, QRectF(self.result.rect()))
+                return
+            tint = QLinearGradient(box.topLeft(), box.bottomRight())
+            tint.setColorAt(0, QColor("#41658b"))
+            tint.setColorAt(1, QColor("#353458"))
+            painter.fillRect(box, tint)
+            original = QRectF(box.left()+left*scale, box.top()+top*scale,
+                              self.size_px[0]*scale, self.size_px[1]*scale)
+            painter.drawPixmap(original, self.photo, QRectF(self.photo.rect()))
+            painter.setPen(QPen(QColor("#ccffffff"), 1.2, Qt.PenStyle.DashLine))
+            painter.drawRect(original)
+
+
+class ExpandPage(QWidget):
+    def __init__(self, studio, ratios, loader):
+        super().__init__()
+        self.studio, self.loader = studio, loader
+        self.source = self.output = None
+        self.process = QProcess(self)
+        self.process.readyReadStandardOutput.connect(self.read_lines)
+        self.process.finished.connect(self.finished)
+        self.process.errorOccurred.connect(self.failed)
+        page = QVBoxLayout(self)
+        page.setContentsMargins(22, 16, 22, 18)
+        page.setSpacing(14)
+        header = QHBoxLayout()
+        title = QLabel("智能扩图")
+        title.setObjectName("heading")
+        header.addWidget(title)
+        header.addStretch()
+        self.use_current = QPushButton("使用制作页原图")
+        self.use_current.clicked.connect(lambda: self.open(self.studio.photo))
+        header.addWidget(self.use_current)
+        self.choose = QPushButton("选择照片…")
+        self.choose.setObjectName("soft")
+        self.choose.clicked.connect(self.pick)
+        header.addWidget(self.choose)
+        self.reveal = QPushButton("打开保存位置")
+        self.reveal.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output.parent))))
+        self.reveal.setEnabled(False)
+        header.addWidget(self.reveal)
+        page.addLayout(header)
+        main = QHBoxLayout()
+        main.setSpacing(16)
+        page.addLayout(main, 1)
+        self.canvas = ExpansionCanvas()
+        self.canvas.choose.connect(self.pick)
+        self.canvas.dropped.connect(self.open)
+        main.addWidget(self.canvas, 1)
+        self.panel = Inspector()
+        main.addWidget(self.panel)
+        body = self.panel.controls
+
+        def heading(text):
+            label = QLabel(text)
+            label.setObjectName("section")
+            body.addWidget(label)
+
+        def choice(label, options):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(label))
+            control = ChoiceBox()
+            control.setAccessibleName(label)
+            for name, value in options:
+                control.addItem(name, value)
+            row.addWidget(control, 1)
+            body.addLayout(row)
+            return control
+
+        heading("画面范围")
+        self.ratio = choice("目标比例", [(k, v) for k, v in ratios.items() if v] + [("自定义", None)])
+        self.custom = QLineEdit("32:9")
+        self.custom.setAccessibleName("自定义宽高比例")
+        self.custom.setPlaceholderText("宽:高，例如 32:9")
+        body.addWidget(self.custom)
+        self.minimum = choice("画布尺寸", [("保留原尺寸", 0), ("长边至少 2560", 2560), ("长边至少 3840", 3840)])
+        self.dimensions = paragraph("选择照片后显示输出尺寸")
+        self.dimensions.setObjectName("muted")
+        body.addWidget(self.dimensions)
+        row = QHBoxLayout()
+        self.location = QLabel("原图位置")
+        row.addWidget(self.location)
+        row.addStretch()
+        center = QPushButton("居中")
+        center.clicked.connect(lambda: self.position.setValue(50))
+        row.addWidget(center)
+        body.addLayout(row)
+        self.position = QSlider(Qt.Orientation.Horizontal)
+        self.position.setRange(0, 100)
+        self.position.setValue(50)
+        self.position.setAccessibleName("原图在扩展画布上的位置")
+        body.addWidget(self.position)
+        hint = paragraph("虚线内保留原片，蓝色区域由模型补全。大范围扩图可能出现重复纹理。")
+        hint.setObjectName("muted")
+        body.addWidget(hint)
+        body.addSpacing(10)
+        heading("补全与保存")
+        self.device = choice("计算设备", [("自动选择", "auto"), ("显卡 · DirectML", "dml"), ("CPU", "cpu")])
+        self.device.setCurrentIndex(max(0, self.device.findData(studio.settings.value("fillDevice", "auto"))))
+        self.device.currentIndexChanged.connect(
+            lambda: studio.settings.setValue("fillDevice", self.device.currentData()))
+        self.model = studio.models.lama
+        self.manage = QPushButton("管理 LaMa 模型")
+        self.manage.clicked.connect(self.show_model)
+        body.addWidget(self.manage)
+        body.addWidget(QLabel("PNG 保存位置"))
+        row = QHBoxLayout()
+        self.dest = PathEdit(studio.settings.value("expandFolder", studio.destination.text(), type=str))
+        self.dest.setAccessibleName("扩图保存位置")
+        self.dest.textChanged.connect(self.dest.setToolTip)
+        self.dest.setToolTip(self.dest.text())
+        row.addWidget(self.dest, 1)
+        browse = QPushButton("浏览…")
+        browse.clicked.connect(self.browse)
+        row.addWidget(browse)
+        body.addLayout(row)
+        body.addStretch()
+        self.generate = QPushButton("扩图并保存 PNG")
+        self.generate.setObjectName("primary")
+        self.generate.clicked.connect(self.generate_image)
+        self.panel.layout().addWidget(self.generate)
+        footer = QHBoxLayout()
+        self.status = paragraph("在本机处理，原文件保持不变。")
+        self.status.setObjectName("muted")
+        footer.addWidget(self.status, 1)
+        self.compare = QPushButton("查看原图位置")
+        self.compare.setCheckable(True)
+        self.compare.toggled.connect(self.toggle_compare)
+        footer.addWidget(self.compare)
+        self.apply_result = QPushButton("用这张图制作壁纸")
+        self.apply_result.setObjectName("soft")
+        self.apply_result.clicked.connect(self.apply)
+        footer.addWidget(self.apply_result)
+        page.addLayout(footer)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        page.addWidget(self.progress)
+        for signal in (self.ratio.currentIndexChanged, self.custom.textChanged, self.position.valueChanged,
+                       self.minimum.currentIndexChanged):
+            signal.connect(self.refresh)
+        self.refresh()
+
+    def showEvent(self, event):
+        self.use_current.setEnabled(bool(self.studio.photo) and not self.busy())
+        if not self.studio.settings.contains("expandFolder") and not self.source:
+            self.dest.setText(self.studio.destination.text())
+        super().showEvent(event)
+
+    def show_model(self):
+        self.studio.tabs.setCurrentWidget(self.studio.models)
+        self.model.recheck.setFocus()
+
+    def busy(self):
+        return self.process.state() != QProcess.ProcessState.NotRunning
+
+    def pick(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择照片", "", "照片 (*.jpg *.jpeg *.png)")
+        if path:
+            self.open(path)
+
+    def browse(self):
+        path = QFileDialog.getExistingDirectory(self, "保存扩图", self.dest.text())
+        if path:
+            self.dest.setText(path)
+
+    def open(self, path):
+        try:
+            photo, w, h = self.loader(path)
+        except (ValueError, OSError, Image.DecompressionBombError) as exc:
+            QMessageBox.warning(self, "无法打开照片", str(exc))
+            return
+        self.source = Path(path).resolve()
+        self.canvas.photo, self.canvas.size_px = photo, (w, h)
+        self.position.setValue(50)
+        self.refresh()
+
+    def refresh(self):
+        self.output = self.canvas.result = self.canvas.target = None
+        self.reveal.setEnabled(False)
+        self.compare.setChecked(False)
+        self.compare.hide()
+        self.apply_result.hide()
+        self.generate.setEnabled(False)
+        self.custom.setVisible(self.ratio.currentData() is None)
+        self.canvas.update()
+        if not self.source:
+            return
+        try:
+            self.unit = self.ratio.currentData()
+            if not self.unit:
+                x, y = self.custom.text().replace("：", ":").split(":")
+                self.unit = int(x), int(y)
+            self.canvas.target = layout(self.canvas.size_px, self.unit, self.position.value(), self.minimum.currentData())
+        except (ValueError, OverflowError) as exc:
+            self.dimensions.setText(str(exc) if "画布" in str(exc) else "请输入正整数宽高比，例如 32:9")
+            return
+        w, h = self.canvas.size_px
+        (width, height), _ = self.canvas.target
+        self.dimensions.setText(f"原图  {w} × {h}\n输出  {width} × {height}")
+        self.location.setText("原图位置 · 左右" if width-w >= height-h else "原图位置 · 上下")
+        needed = (w, h) != (width, height)
+        self.position.setEnabled(needed)
+        self.generate.setEnabled(needed)
+        self.status.setText(f"已载入 {self.source.name}" if needed else "照片已符合目标尺寸，无需扩图。")
+
+    def toggle_compare(self, checked):
+        self.canvas.result = None if checked or not self.output else self.preview
+        self.compare.setText("查看扩图效果" if checked else "查看原图位置")
+        self.canvas.update()
+
+    def apply(self):
+        if self.studio.process.state() != QProcess.ProcessState.NotRunning:
+            self.status.setText("请等待制作页导出完成后再使用扩图。")
+            return
+        self.studio.open_photo(self.output)
+        self.studio.tabs.setCurrentIndex(0)
+
+    def set_busy(self, busy):
+        for widget in (self.canvas, self.choose, self.panel):
+            widget.setEnabled(not busy)
+        self.use_current.setEnabled(not busy and bool(self.studio.photo))
+        self.progress.setVisible(busy)
+
+    def generate_image(self):
+        if not self.model.model or not self.model.model.is_file():
+            self.show_model()
+            return
+        folder = Path(self.dest.text().strip())
+        if not folder.is_absolute():
+            self.status.setText("请选择完整的保存目录。")
+            return
+        self.refresh()
+        if not self.generate.isEnabled():
+            return
+        self.backend = ""
+        self.progress.setValue(0)
+        self.set_busy(True)
+        self.status.setText("正在启动补全模型…")
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("SHARP_LAMA_MODEL", str(self.model.model))
+        self.process.setProcessEnvironment(env)
+        python = RUNTIME / ("python/python.exe" if (RUNTIME / "python").is_dir() else "venv/Scripts/python.exe")
+        self.process.start(str(python), ["-B", "-X", "utf8", "-u", str(APP_DIR / "outpaint.py"),
+                                       str(self.source), str(folder), "--ratio", *map(str, self.unit),
+                                       "--position", str(self.position.value()), "--device", self.device.currentData(),
+                                       "--minimum", str(self.minimum.currentData())])
+
+    def read_lines(self):
+        while self.process.canReadLine():
+            kind, _, value = bytes(self.process.readLine()).decode("utf8", "replace").strip().partition("\t")
+            if kind == "PROGRESS":
+                percent, _, message = value.partition("\t")
+                if percent.isdecimal():
+                    self.progress.setValue(int(percent))
+                    self.status.setText(message)
+            elif kind == "STAGE":
+                self.status.setText(value)
+            elif kind == "DEVICE":
+                self.backend = value
+            elif kind == "RESULT":
+                self.output = Path(value)
+
+    def failed(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.set_busy(False)
+            self.status.setText("无法启动补图运行库，请检查安装目录。")
+
+    def finished(self, code, exit_status):
+        self.read_lines()
+        self.set_busy(False)
+        errors = bytes(self.process.readAllStandardError()).decode("utf8", "replace").strip()
+        if code or exit_status != QProcess.ExitStatus.NormalExit or not self.output or not self.output.exists():
+            self.status.setText("扩图失败，可重新选择设备后再试。")
+            QMessageBox.warning(self, "扩图失败", errors[-800:] or "补图进程异常退出。")
+            return
+        self.reveal.setEnabled(True)
+        self.studio.settings.setValue("expandFolder", str(self.output.parent))
+        try:
+            self.preview, _, _ = self.loader(self.output)
+        except (ValueError, OSError, Image.DecompressionBombError):
+            self.status.setText("已保存 PNG，预览加载失败。")
+            return
+        self.toggle_compare(False)
+        self.compare.show()
+        self.apply_result.show()
+        self.status.setText(f"{self.backend} · 已保存 {self.output.name}")

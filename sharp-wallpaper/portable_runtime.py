@@ -68,6 +68,7 @@ def prepare_runtime(payload):
     (runtime / "licenses").mkdir()
     shutil.copyfile(license_file, runtime / "licenses/Node-LICENSE.txt")
     copy_tree(env / "Lib/site-packages", python / "Lib/site-packages", {Path("torch/include"), Path("pip")})
+    copy_tree(RUNTIME / "inpaint", runtime / "inpaint", {Path("onnx/test"), Path("onnx/backend/test"), Path("bin")})
     sharp = RUNTIME / "source/ml-sharp-main"
     target = runtime / "source/ml-sharp-main"
     copy_tree(sharp / "src", target / "src")

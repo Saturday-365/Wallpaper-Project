@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from export_wallpaper import APP_DIR, RUNTIME, USER_DATA, wallpaper_title
 from qt_crop_view import CropView
+from qt_expand import ExpandPage
 from qt_design import ACCENT, STYLE, SURFACE, ChoiceBox, Inspector, PathEdit
 from qt_workspace_pages import GuidePage, ModelPage
 from qt_wallpaper_preview import PreviewPage
@@ -224,6 +225,8 @@ class Studio(QMainWindow):
             except (OSError, UnicodeError):
                 pass
         self.destination = PathEdit(folder if Path(folder).is_absolute() else str(Path(pictures) / "空间壁纸"))
+        self.expand = ExpandPage(self, RATIOS, load_preview)
+        self.tabs.insertTab(2, self.expand, "智能扩图")
         self.destination.setAccessibleName("保存位置")
         self.destination.setToolTip(self.destination.text())
         self.destination.textChanged.connect(self.destination.setToolTip)
@@ -422,7 +425,11 @@ class Studio(QMainWindow):
             QMessageBox.warning(self, "生成失败", self.errors.decode("utf-8", "replace").strip() or "生成进程异常退出。")
 
     def closeEvent(self, event):
-        if self.process.state() != QProcess.ProcessState.NotRunning:
+        if self.expand.busy():
+            self.tabs.setCurrentWidget(self.expand)
+            self.expand.status.setText("正在扩图，请在保存完成后关闭窗口。")
+            event.ignore()
+        elif self.process.state() != QProcess.ProcessState.NotRunning:
             self.status.setText("正在生成，请在导出完成后关闭窗口。")
             event.ignore()
         else:
