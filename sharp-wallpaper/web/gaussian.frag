@@ -4,6 +4,9 @@ out vec4 result;
 in vec2 photoUV;
 flat in float motionWeight;
 flat in vec2 depthMotion;
+flat in float occluder;
+uniform vec2 focal, eye, sampleStep;
+uniform float nearDepth;
 uniform sampler2D photo;
 uniform highp sampler2D referenceDepth;
 uniform bool depthPass;
@@ -81,6 +84,21 @@ void main() {
     float radius2 = dot(delta,delta);
     if (radius2 > 9.) discard;
     float alpha = tint.a * exp(-0.5*radius2);
+    if (occluder > 0.) {
+        // 不参与原视角深度，也不重新采样前景的照片颜色。
+        if (depthPass || detail <= 0. || depthMotion.y <= 0.) discard;
+        float gap = occluder - depthMotion.x;
+        vec2 shifted = photoUV + focal * eye * gap / (nearDepth * sampleStep * 768.);
+        vec3 ref = textureLod(referenceDepth, vec2(shifted.x, 1.-shifted.y), 0.).rgb;
+        float visibleDepth = ref.r / max(ref.g, .001);
+        vec3 origin = textureLod(referenceDepth, vec2(photoUV.x, 1.-photoUV.y), 0.).rgb;
+        float hidden = smoothstep(.12, .72, (origin.r/max(origin.g, .001) - depthMotion.x) / max(gap, .001));
+        // 按前景移动后是否仍挡在该像素前方，限制补全层的显示范围。
+        float exposed = 1. - smoothstep(.22, .8, (visibleDepth-depthMotion.x) / max(gap, .001));
+        float separation = smoothstep(.0, 2.5, gap * depthMotion.y);
+        result = vec4(tint.rgb, alpha * hidden * exposed * separation * smoothstep(0., .65, detail));
+        return;
+    }
     if (depthPass) {
         // 限制极近点的逆深度，避免平方超过半精度浮点的范围。
         float z = min(depthMotion.x, 255.);

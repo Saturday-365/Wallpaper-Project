@@ -205,6 +205,17 @@ class Studio(QMainWindow):
         controls.addLayout(quality_row)
         self.pixels = label("选择照片后显示可用像素", "muted")
         controls.addWidget(self.pixels)
+        layer_row = QHBoxLayout()
+        layer_row.addWidget(QLabel("遮挡背景"))
+        self.layers = ChoiceBox()
+        self.layers.setAccessibleName("遮挡背景")
+        self.layers.addItem("自动 · 有模型时补全", "auto")
+        self.layers.addItem("开启 · 分层补全", "on")
+        self.layers.addItem("关闭", "off")
+        self.layers.setCurrentIndex(max(0, self.layers.findData(self.settings.value("background", "auto"))))
+        self.layers.setToolTip("通过 LaMa 补全侧移时露出的背景。计算设备与智能扩图共用。")
+        layer_row.addWidget(self.layers, 1)
+        controls.addLayout(layer_row)
         format_row = QHBoxLayout()
         format_row.addWidget(QLabel("导出格式"))
         self.mode = ChoiceBox()
@@ -370,6 +381,19 @@ class Studio(QMainWindow):
             args.extend(["--crop", *map(str, self.view.crop_pixels())])
         env = QProcessEnvironment.systemEnvironment()
         env.insert("SHARP_WALLPAPER_MODEL", str(model))
+        self.background_status = ""
+        fill = self.models.lama.model
+        if self.layers.currentData() != "off":
+            if fill and fill.is_file():
+                env.insert("SHARP_LAMA_MODEL", str(fill))
+                args.extend(["--background", self.expand.device.currentData()])
+            elif self.layers.currentData() == "on":
+                self.expand.show_model()
+                if fill:
+                    self.models.lama.start("check")
+                return
+            else:
+                self.background_status = "未使用补全模型"
         self.process.setProcessEnvironment(env)
         self.errors = bytearray()
         self.result = None
@@ -393,6 +417,8 @@ class Studio(QMainWindow):
                     self.status.setText(message)
             elif kind == "RESULT":
                 self.result = Path(value)
+            elif kind == "BACKGROUND":
+                self.background_status = value
 
     def read_errors(self):
         self.errors.extend(bytes(self.process.readAllStandardError()))
@@ -408,11 +434,13 @@ class Studio(QMainWindow):
         self.read_errors()
         self.set_busy(False)
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
-            self.status.setText(f"100%　已导出　{self.result}")
+            note = getattr(self, "background_status", "")
+            self.status.setText(f"100%　已导出　{self.result}" + (f"　{note}" if note else ""))
             self.guide.set_export(self.result)
             self.preview.set_latest(self.result)
             self.settings.setValue("destination", self.destination.text().strip())
             self.settings.setValue("quality", self.quality.currentData())
+            self.settings.setValue("background", self.layers.currentData())
             self.settings.setValue("format", self.mode.currentData())
             self.settings.setValue("lastExport", str(self.result))
             self.settings.sync()

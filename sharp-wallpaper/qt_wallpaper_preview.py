@@ -609,8 +609,10 @@ class PreviewPage(QWidget):
         camera = scene.camera
         self.details.setToolTip(scene.title)
         title = self.details.fontMetrics().elidedText(scene.title, Qt.TextElideMode.ElideMiddle, 274)
+        extra = camera.get("backgroundPoints")
+        note = f"\n补全背景　{extra:,} 点" if type(extra) is int and 0 < extra <= len(scene.points)//40 else ""
         self.details.setText(f"{title}\n场景尺寸　{camera['width']} × {camera['height']}\n"
-                             f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}")
+                             f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}{note}")
         self.set_motion_controls(True)
         self.restore_parameters()
         self.status.setText(f"当前作品　{self.loaded}")

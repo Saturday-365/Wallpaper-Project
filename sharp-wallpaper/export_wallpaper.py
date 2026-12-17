@@ -175,7 +175,7 @@ def wallpaper_title(photo, name=None, suffix=""):
     return title
 
 
-def export(photo, destination, mode, crop=None, quality="1080p", name=None):
+def export(photo, destination, mode, crop=None, quality="1080p", name=None, background=None):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
     title = wallpaper_title(photo, name)
@@ -200,6 +200,14 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None):
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if built.returncode:
             raise RuntimeError(built.stderr.strip() or "网页壁纸打包失败。")
+        if background:
+            from background import add_background
+            from qt_model_worker import LAMA
+            local = RUNTIME / LAMA.local
+            model = Path(os.environ.get(LAMA.variable) or (local if local.is_file() else LAMA.cache))
+            progress.update(94, "正在分析前后景遮挡")
+            count, backend = add_background(project, model, background, progress)
+            report("BACKGROUND", f"{backend} · 补全 {count:,} 个背景点" if count else "未检测到需要补全的遮挡")
         config = project / "project.json"
         manifest = json.loads(config.read_text(encoding="utf-8"))
         manifest.update(title=title, preview="preview.jpg")
@@ -242,11 +250,13 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("folder", "zip"))
     parser.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     parser.add_argument("--name", help="作品名称，默认使用照片文件名（不含扩展名）")
+    parser.add_argument("--background", choices=("auto", "cpu", "dml"), help="补全遮挡背景并选择补全设备")
     parser.add_argument("--quality", choices=("720p", "1080p", "1440p", "4k", "original"), default="1080p")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     try:
-        result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality, args.name)
+        result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality, args.name,
+                        args.background)
         report("RESULT", result)
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)

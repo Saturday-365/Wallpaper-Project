@@ -7,15 +7,20 @@ uniform vec2 viewport, focal, principal, eye, frameOffset;
 uniform float nearDepth;
 uniform vec2 sampleStep;
 uniform float smoothing;
+uniform float detail;
 out vec2 delta;
 out vec2 photoUV;
 flat out float motionWeight;
 flat out vec2 depthMotion;
 flat out vec4 tint;
+flat out float occluder;
 void main() {
     vec3 p = center - vec3(eye, 0.);
     vec2 projected = principal + focal * p.xy / p.z;
-    mat3 covariance = mat3(covA, vec3(covA.y, covB.xy), vec3(covA.z, covB.yz));
+    // 附加背景薄片用负的 Z 方差记录前景逆深度，负的 X 方差标记离群点。
+    occluder = max(0., -covB.z);
+    mat3 covariance = mat3(vec3(abs(covA.x), covA.yz), vec3(covA.y, covB.xy),
+                           vec3(covA.z, covB.y, max(0., covB.z)));
     // 用透视投影的雅可比矩阵求屏幕上的椭圆。
     vec3 jx = vec3(1., 0., -p.x/p.z) * focal.x/p.z;
     vec3 jy = vec3(0., 1., -p.y/p.z) * focal.y/p.z;
@@ -56,4 +61,5 @@ void main() {
     gl_Position = vec4((2.*(pixel+frameOffset)/viewport-1.) * vec2(1.,-1.), 0., 1.);
     tint = color;
     tint.a *= opacityScale;
+    if (covA.x < 0.) tint.a *= 1. - .92 * motionWeight * smoothstep(0., .65, detail);
 }

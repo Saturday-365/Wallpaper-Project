@@ -75,6 +75,29 @@ class TextureDepthTest(unittest.TestCase):
         self.assertEqual(sample(), baseline)
         self.assertIsNone(canvas.reference)
 
+    def test_generated_layer_only_fills_the_exposed_side(self):
+        canvas = self.canvas
+        dpr = canvas.devicePixelRatioF()
+        canvas.resize(round(256 / dpr), round(128 / dpr))
+        scene = overlap_scene()
+        self.texture.fill(QColor(120, 120, 120))
+        # 亮色补片在近点正后方，平移时应只在它露出的位置出现。
+        patch = struct.pack("<9f4B", 0., -.2, 4., .001, 0., 0., .001, 0., -1., 245, 245, 245, 255)
+        scene.points = scene.points[:40] + patch + scene.points[40:]
+        canvas.set_scene(scene, self.texture)
+        center = canvas.grabFramebuffer()
+        self.assertAlmostEqual(center.pixelColor(128, 39).red(), 120, delta=3)
+        canvas.mouse = (1., 0.)
+        moved = canvas.grabFramebuffer()
+        self.assertGreater(moved.pixelColor(125, 39).red(), 190)
+        self.assertLess(moved.pixelColor(115, 39).red(), 130)
+        canvas.detail = 0
+        self.assertLess(canvas.grabFramebuffer().pixelColor(125, 39).red(), 130)
+        canvas.detail = 80
+        canvas.mouse = (0., 0.)
+        self.assertEqual(canvas.grabFramebuffer(), center)
+        self.assertEqual(canvas.gl.glGetError(), 0)
+
     def test_moving_translucent_outliers_over_flat_background(self):
         # 用深浅两种悬浮点验证对称性。实体轮廓、同深度细节和中心视角不应被淡化。
         canvas = self.canvas

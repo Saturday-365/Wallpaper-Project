@@ -15,7 +15,7 @@
 
 ## Qt 制作界面
 
-下文对应源码版 v1.8.0。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换五个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
+下文对应源码版 v1.9.0。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换五个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 
@@ -112,6 +112,14 @@
 
 同名输出会自动添加编号。模型推理在制作端本地完成，播放端只需要 Wallpaper Engine。
 
+## 遮挡背景与分层视差
+
+从 v1.9.0 起，制作页的“遮挡背景”默认设为“自动”。已校验 LaMa 时会在导出时补全被前景挡住的部分，没有模型时仍可生成普通 SHARP 壁纸。选“开启”会要求先准备补全模型，选“关闭”可用于对照。设备与智能扩图页共用。预览页显示补全点数。未找到可靠遮挡时不添加背景层。
+
+工作台从高斯投影估计深度，在至多三组前后景交界处推测后方的图像。新增点沿较远的表面移动。渲染时用原视角深度判断哪些部分刚露出，回中时隐藏新增层。关闭原图纹理时也停用补全层。静态照片保持不变。补全只在制作时推理，播放时无需模型。每个新增点约 40 字节，写入作品时另有 Base64 开销。
+
+单张照片无法确定遮挡物背后的真实内容。细发丝、密集栏杆、透明物体及大幅侧移仍可能出现少量颗粒或断线。旧作品要重新导出才能获得补全层。命令行导出加 `--background auto`、`--background cpu` 或 `--background dml` 启用该功能。
+
 ## 智能扩图
 
 在“模型管理”单独下载 [LaMa 补全模型](https://huggingface.co/opencv/inpainting_lama)（约 93 MB，Apache 2.0）。只做扩图无需 SHARP 权重。可通过 `SHARP_LAMA_MODEL` 指定已有模型文件，也可放在运行库下命名为 `lama.onnx`。模型会按固定版本校验 SHA-256，照片只在本机处理。
@@ -179,7 +187,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.8.0
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.9.0
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。新版 ZIP 完整性和安装程序文件头检查通过、两个文件均放入 `dist` 后，构建脚本会清理该目录顶层严格匹配工作台命名的低版本安装包和便携包。需要留档时请先移入子目录。模型、设置、作品和其他文件不在清理范围内。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。
