@@ -1,5 +1,6 @@
 """扩图工作区，预览使用缩略图，推理读取完整原片。"""
 
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QRectF, Qt, QUrl, Signal
@@ -12,6 +13,7 @@ from PIL import Image
 
 from export_wallpaper import APP_DIR, RUNTIME
 from outpaint import layout
+from sdxl_setup import installed
 from qt_design import ChoiceBox, Inspector, PathEdit, paint_welcome
 from qt_workspace_pages import paragraph
 
@@ -73,6 +75,7 @@ class ExpandPage(QWidget):
         super().__init__()
         self.studio, self.loader = studio, loader
         self.source = self.output = None
+        self.installing = self.stopping = False
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self.read_lines)
         self.process.finished.connect(self.finished)
@@ -115,8 +118,9 @@ class ExpandPage(QWidget):
 
         def choice(label, options):
             row = QHBoxLayout()
-            row.addWidget(QLabel(label))
             control = ChoiceBox()
+            control.caption = QLabel(label)
+            row.addWidget(control.caption)
             control.setAccessibleName(label)
             for name, value in options:
                 control.addItem(name, value)
@@ -152,13 +156,30 @@ class ExpandPage(QWidget):
         body.addWidget(hint)
         body.addSpacing(10)
         heading("补全与保存")
+        self.engine = choice("扩图模型", [("SDXL · NVIDIA 显卡", "cuda"), ("SDXL · CPU", "cpu"),
+                                           ("LaMa · 快速补边", "lama")])
+        driver = Path(os.environ.get("WINDIR", "C:/Windows")) / "System32/nvcuda.dll"
+        default = "cuda" if driver.is_file() else "cpu"
+        self.engine.setCurrentIndex(max(0, self.engine.findData(studio.settings.value("expandEngine", default))))
+        self.hint = hint
+        self.prompt = QLineEdit()
+        self.prompt.setPlaceholderText("背景描述（可选，推荐英文）")
+        self.prompt.setAccessibleName("背景描述")
+        self.prompt.setMaxLength(300)
+        self.prompt.setToolTip("简短描述背景与光线，例如 warm light, dark green wall。留空自动延展。")
+        body.addWidget(self.prompt)
+        self.seed = QLineEdit()
+        self.seed.setPlaceholderText("随机种子（留空每次换图）")
+        self.seed.setAccessibleName("随机种子")
+        self.seed.setMaxLength(10)
+        body.addWidget(self.seed)
         self.device = choice("计算设备", [("自动选择", "auto"), ("显卡 · DirectML", "dml"), ("CPU", "cpu")])
         self.device.setCurrentIndex(max(0, self.device.findData(studio.settings.value("fillDevice", "auto"))))
         self.device.currentIndexChanged.connect(
             lambda: studio.settings.setValue("fillDevice", self.device.currentData()))
         self.model = studio.models.lama
         self.manage = QPushButton("管理 LaMa 模型")
-        self.manage.clicked.connect(self.show_model)
+        self.manage.clicked.connect(self.manage_model)
         body.addWidget(self.manage)
         body.addWidget(QLabel("PNG 保存位置"))
         row = QHBoxLayout()
@@ -176,6 +197,10 @@ class ExpandPage(QWidget):
         self.generate.setObjectName("primary")
         self.generate.clicked.connect(self.generate_image)
         self.panel.layout().addWidget(self.generate)
+        self.cancel = QPushButton("取消")
+        self.cancel.clicked.connect(self.stop)
+        self.cancel.hide()
+        self.panel.layout().addWidget(self.cancel)
         footer = QHBoxLayout()
         self.status = paragraph("在本机处理，原文件保持不变。")
         self.status.setObjectName("muted")
@@ -196,7 +221,53 @@ class ExpandPage(QWidget):
         for signal in (self.ratio.currentIndexChanged, self.custom.textChanged, self.position.valueChanged,
                        self.minimum.currentIndexChanged):
             signal.connect(self.refresh)
+        self.engine.currentIndexChanged.connect(self.change_engine)
+        self.change_engine()
+
+    def change_engine(self):
+        mode = self.engine.currentData()
+        self.studio.settings.setValue("expandEngine", mode)
+        lama = mode == "lama"
+        for widget in (self.device, self.device.caption):
+            widget.setVisible(lama)
+        for widget in (self.prompt, self.seed):
+            widget.setVisible(not lama)
+        self.manage.setVisible(lama or not installed(mode))
+        self.manage.setText("管理 LaMa 模型" if lama else "下载 SDXL 组件…")
+        if lama:
+            hint = "适合小范围补边。大范围扩图建议使用 SDXL。"
+        elif mode == "cuda":
+            hint = "本机生成 · 推荐 12 GB 显存，需 NVIDIA 驱动。原图像素保留，蓝色区域由模型生成。"
+        else:
+            hint = "本机生成 · CPU 推理较慢，建议 32 GB 内存。原图像素保留。"
+        self.hint.setText(hint)
         self.refresh()
+
+    def manage_model(self):
+        if self.engine.currentData() == "lama":
+            self.show_model()
+            return
+        mode = self.engine.currentData()
+        size = "10.5 GB（含 CUDA 12.8，建议预留 22 GB）" if mode == "cuda" else "7 GB（建议预留 10 GB）"
+        if QMessageBox.question(self, "下载本地扩图组件",
+                                f"首次完整下载约 {size}。从 Hugging Face、PyPI 和 PyTorch 获取，"
+                                "已安装的组件会复用。照片不会上传。继续下载？") != QMessageBox.StandardButton.Yes:
+            return
+        self.installing = True
+        self.set_busy(True)
+        self.progress.setValue(0)
+        self.status.setText("正在准备下载本地扩图组件…")
+        self.process.setProcessEnvironment(QProcessEnvironment.systemEnvironment())
+        self.process.start(str(self.python()), ["-B", "-X", "utf8", "-u", str(APP_DIR / "sdxl_setup.py"), mode])
+
+    @staticmethod
+    def python():
+        return RUNTIME / ("python/python.exe" if (RUNTIME / "python").is_dir() else "venv/Scripts/python.exe")
+
+    def stop(self):
+        if self.busy():
+            self.stopping = True
+            self.process.kill()
 
     def showEvent(self, event):
         self.use_current.setEnabled(bool(self.studio.photo) and not self.busy())
@@ -274,13 +345,21 @@ class ExpandPage(QWidget):
         self.studio.tabs.setCurrentIndex(0)
 
     def set_busy(self, busy):
-        for widget in (self.canvas, self.choose, self.panel):
+        self.generate.setVisible(not busy)
+        self.cancel.setVisible(busy)
+        self.cancel.setText("暂停下载" if self.installing else "取消扩图")
+        for widget in (self.canvas, self.choose, self.panel.controls.parentWidget(),
+                       self.apply_result, self.compare):
             widget.setEnabled(not busy)
         self.use_current.setEnabled(not busy and bool(self.studio.photo))
         self.progress.setVisible(busy)
 
     def generate_image(self):
-        if not self.model.model or not self.model.model.is_file():
+        mode = self.engine.currentData()
+        if mode != "lama" and not installed(mode):
+            self.manage_model()
+            return
+        if mode == "lama" and (not self.model.model or not self.model.model.is_file()):
             self.show_model()
             return
         folder = Path(self.dest.text().strip())
@@ -295,13 +374,23 @@ class ExpandPage(QWidget):
         self.set_busy(True)
         self.status.setText("正在启动补全模型…")
         env = QProcessEnvironment.systemEnvironment()
-        env.insert("SHARP_LAMA_MODEL", str(self.model.model))
+        args = ["-B", "-X", "utf8", "-u", str(APP_DIR / "outpaint.py"),
+                str(self.source), str(folder), "--ratio", *map(str, self.unit),
+                "--position", str(self.position.value()), "--minimum", str(self.minimum.currentData())]
+        if mode == "lama":
+            env.insert("SHARP_LAMA_MODEL", str(self.model.model))
+            args.extend(["--device", self.device.currentData()])
+        else:
+            seed = self.seed.text().strip()
+            if seed and (not seed.isdecimal() or int(seed) >= 2**31):
+                self.set_busy(False)
+                self.status.setText("种子请留空或输入 0 至 2147483647 的整数。")
+                return
+            args.extend(["--engine", "sdxl", "--device", mode, "--prompt=" + self.prompt.text()])
+            if seed:
+                args.extend(["--seed", seed])
         self.process.setProcessEnvironment(env)
-        python = RUNTIME / ("python/python.exe" if (RUNTIME / "python").is_dir() else "venv/Scripts/python.exe")
-        self.process.start(str(python), ["-B", "-X", "utf8", "-u", str(APP_DIR / "outpaint.py"),
-                                       str(self.source), str(folder), "--ratio", *map(str, self.unit),
-                                       "--position", str(self.position.value()), "--device", self.device.currentData(),
-                                       "--minimum", str(self.minimum.currentData())])
+        self.process.start(str(self.python()), args)
 
     def read_lines(self):
         while self.process.canReadLine():
@@ -321,12 +410,26 @@ class ExpandPage(QWidget):
     def failed(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self.set_busy(False)
+            self.installing = False
             self.status.setText("无法启动补图运行库，请检查安装目录。")
 
     def finished(self, code, exit_status):
         self.read_lines()
         self.set_busy(False)
         errors = bytes(self.process.readAllStandardError()).decode("utf8", "replace").strip()
+        installing, self.installing = self.installing, False
+        if self.stopping:
+            self.stopping = False
+            self.status.setText("已暂停，可继续下载。" if installing else "已取消扩图。")
+            return
+        if installing:
+            if code or not installed(self.engine.currentData()):
+                self.status.setText("安装未完成，可继续下载。")
+                QMessageBox.warning(self, "组件安装失败", errors[-1000:])
+            else:
+                self.change_engine()
+                self.status.setText("本地组件已就绪。点击“扩图并保存 PNG”开始生成。")
+            return
         if code or exit_status != QProcess.ExitStatus.NormalExit or not self.output or not self.output.exists():
             self.status.setText("扩图失败，可重新选择设备后再试。")
             QMessageBox.warning(self, "扩图失败", errors[-800:] or "补图进程异常退出。")

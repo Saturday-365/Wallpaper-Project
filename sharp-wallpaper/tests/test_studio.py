@@ -59,6 +59,7 @@ class StudioTest(unittest.TestCase):
         page = window.expand
         window.tabs.setCurrentWidget(page)
         self.app.processEvents()
+        page.engine.setCurrentIndex(page.engine.findData("lama"))
         page.use_current.click()
         self.assertEqual(page.canvas.size_px, (800, 1000))
         page.minimum.setCurrentIndex(1)
@@ -183,3 +184,29 @@ class StudioTest(unittest.TestCase):
             window.preview_result.click()
             self.assertIs(window.tabs.currentWidget(), window.preview)
             load.assert_called_once_with(window.result)
+
+    def test_local_generation_does_not_require_lama(self):
+        window = self.window
+        page = window.expand
+        window.tabs.setCurrentWidget(page)
+        path = self.temp / "原图.png"
+        Image.new("RGB", (800, 1000)).save(path)
+        page.open(path)
+        page.engine.setCurrentIndex(page.engine.findData("cuda"))
+        page.dest.setText(str(self.temp))
+        page.prompt.setText("-window, soft light")
+        self.assertTrue(page.prompt.isVisible())
+        self.assertFalse(page.device.isVisible())
+        with patch("qt_expand.installed", return_value=True), patch.object(page.process, "start") as start:
+            page.seed.setText("-1")
+            page.generate.click()
+            start.assert_not_called()
+            page.seed.setText("42")
+            page.generate.click()
+            args = start.call_args.args[1]
+            self.assertEqual(args[-7:], ["--engine", "sdxl", "--device", "cuda", "--prompt=-window, soft light",
+                                         "--seed", "42"])
+            self.assertTrue(page.cancel.isEnabled())
+            self.assertFalse(page.engine.isEnabled())
+        page.set_busy(False)
+        self.assertTrue(page.engine.isEnabled())

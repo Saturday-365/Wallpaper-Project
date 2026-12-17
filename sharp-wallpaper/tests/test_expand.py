@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -63,3 +63,43 @@ class ExpandTest(unittest.TestCase):
             self.assertEqual(crop.tobytes(), source.tobytes())
             self.assertEqual(calls[-1], (len(calls), len(calls)))
             calls.clear()
+
+    def test_sdxl_mask_and_original_are_independent_of_generation(self):
+        from export_wallpaper import RUNTIME
+        from sdxl_expand import prepare, composite
+        site = str(RUNTIME / "venv/Lib/site-packages")
+        sys.path.append(site)
+        self.addCleanup(sys.path.remove, site)
+        src = Image.new("RGBA", (137, 232), (80, 55, 19, 125))
+        for ratio, pos in [((16, 9), 0), ((16, 9), 50), ((16, 9), 100), ((9, 16), 36)]:
+            size, offset = layout(src.size, ratio, pos, 512)
+            rgb, mask = prepare(src, size, offset)
+            self.assertEqual(mask.size, rgb.size)
+            self.assertEqual(mask.getextrema(), (0, 255))
+            self.assertEqual((rgb.width % 64, rgb.height % 64), (0, 0))
+            generated = Image.new("RGB", rgb.size, (120, 80, 45))
+            output = composite(src, generated, size, offset)
+            x, y = offset
+            self.assertEqual(output.size, size)
+            self.assertEqual(output.crop((x, y, x+src.width, y+src.height)).tobytes(), src.tobytes())
+            if x:
+                self.assertEqual(output.getpixel((x-1, y))[:3], src.getpixel((0, 0))[:3])
+
+    def test_local_installer_resumes_and_rejects_wrong_hash(self):
+        import hashlib
+        import io
+        import tempfile
+        from sdxl_setup import receive
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        part = folder / "a.part"
+        part.write_bytes(b"abc")
+        response = io.BytesIO(b"def")
+        response.status = 206
+        response.headers = {"Content-Range": "bytes 3-5/6"}
+        with patch("sdxl_setup.urlopen", return_value=response) as fetch:
+            receive("https://example.org/x", part, 6, hashlib.sha256(b"abcdef").hexdigest(), Mock())
+            self.assertEqual(fetch.call_args.args[0].get_header("Range"), "bytes=3-5")
+        self.assertEqual(part.read_bytes(), b"abcdef")
+        with self.assertRaisesRegex(ValueError, "校验"):
+            receive("https://example.org/x", part, 6, "0"*64, Mock())
+        self.assertFalse(part.exists())

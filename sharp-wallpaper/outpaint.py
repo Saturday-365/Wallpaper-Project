@@ -1,4 +1,4 @@
-"""保留原照片的画布扩展。只将新增区域交给本地补全模型。"""
+"""保留原照片的画布扩展。本地生成画布后恢复原图区域。"""
 
 import argparse
 import math
@@ -111,7 +111,7 @@ def outpaint(photo, ratio, position, minimum, predict, on_step=lambda i, n: None
     return image
 
 
-def save_expanded(photo, folder, ratio, position, minimum, device):
+def save_expanded(photo, folder, ratio, position, minimum, device, engine="lama", prompt="", seed=None):
     progress = ExportProgress()
     progress.update(0, "正在读取完整原图")
     with Image.open(photo) as src:
@@ -120,19 +120,26 @@ def save_expanded(photo, folder, ratio, position, minimum, device):
         profile = src.info.get("icc_profile") if src.mode in ("RGB", "RGBA") else None
         source = ImageOps.exif_transpose(src)
         source = source.convert("RGBA" if "A" in source.getbands() or "transparency" in source.info else "RGB")
-    size, _ = layout(source.size, ratio, position, minimum)
+    size, offset = layout(source.size, ratio, position, minimum)
     if size == source.size:
         raise ValueError("原图已符合目标比例与尺寸，无需扩图。")
     folder.mkdir(exist_ok=True, parents=True)
     progress.update(3, "正在准备本地补全模型")
-    model = Path(os.environ.get("SHARP_LAMA_MODEL") or RUNTIME / "lama.onnx")
-    predict = Inpaint(model, device, lambda text: report("STAGE", text))
+    if engine == "sdxl":
+        from sdxl_setup import installed
+        from sdxl_expand import generate
+        if device not in ("cuda", "cpu") or not installed(device):
+            raise ValueError("请先在智能扩图页下载对应的 SDXL 组件。")
+        expanded = generate(source, size, offset, device, prompt, seed, progress)
+    else:
+        model = Path(os.environ.get("SHARP_LAMA_MODEL") or RUNTIME / "lama.onnx")
+        predict = Inpaint(model, device, lambda text: report("STAGE", text))
 
-    def update(i, n):
-        progress.update(10 + 80 * (i - 1) // n, f"{predict.backend} · 正在补全画面 {i}/{n}")
+        def update(i, n):
+            progress.update(10 + 80 * (i - 1) // n, f"{predict.backend} · 正在补全画面 {i}/{n}")
 
-    expanded = outpaint(source, ratio, position, minimum, predict, update)
-    report("DEVICE", predict.backend)
+        expanded = outpaint(source, ratio, position, minimum, predict, update)
+        report("DEVICE", predict.backend)
     progress.update(92, "正在保存无损 PNG")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".expand-") as temp:
         output = Path(temp) / "expanded.png"
@@ -150,10 +157,14 @@ if __name__ == "__main__":
     parser.add_argument("--ratio", nargs=2, type=int, default=(16, 9))
     parser.add_argument("--position", type=int, default=50)
     parser.add_argument("--minimum", type=int, default=0)
-    parser.add_argument("--device", choices=("auto", "dml", "cpu"), default="auto")
+    parser.add_argument("--device", choices=("auto", "dml", "cpu", "cuda"), default="auto")
+    parser.add_argument("--engine", choices=("lama", "sdxl"), default="lama")
+    parser.add_argument("--prompt", default="")
+    parser.add_argument("--seed", type=int)
     args = parser.parse_args()
     try:
-        report("RESULT", save_expanded(args.photo, args.folder, args.ratio, args.position, args.minimum, args.device))
+        report("RESULT", save_expanded(args.photo, args.folder, args.ratio, args.position, args.minimum, args.device,
+                                        args.engine, args.prompt, args.seed))
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)
         sys.exit(1)

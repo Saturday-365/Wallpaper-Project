@@ -234,7 +234,7 @@ class Studio(QMainWindow):
         self.layers.addItem("开启 · 分层补全", "on")
         self.layers.addItem("关闭", "off")
         self.layers.setCurrentIndex(max(0, self.layers.findData(self.settings.value("background", "auto"))))
-        self.layers.setToolTip("通过 LaMa 补全侧移时露出的背景。计算设备与智能扩图共用。")
+        self.layers.setToolTip("通过 LaMa 补全侧移时露出的背景。计算设备与智能扩图的 LaMa 模式共用。")
         layer_row.addWidget(self.layers, 1)
         controls.addLayout(layer_row)
         format_row = QHBoxLayout()
@@ -518,7 +518,8 @@ class Studio(QMainWindow):
     def closeEvent(self, event):
         if self.expand.busy():
             self.tabs.setCurrentWidget(self.expand)
-            self.expand.status.setText("正在扩图，请在保存完成后关闭窗口。")
+            self.expand.status.setText("请先暂停下载再关闭窗口。" if self.expand.installing else
+                                       "正在扩图，请等待保存或取消后再关闭窗口。")
             event.ignore()
         elif self.process.state() != QProcess.ProcessState.NotRunning:
             self.status.setText("正在生成，请在导出完成后关闭窗口。")
