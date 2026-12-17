@@ -83,7 +83,7 @@ def write_texture(image, path):
                          base64.b64encode(stream.getbuffer()) + b'";\n')
 
 
-def reconstruct(photo, ply, preview, crop=None, progress=None):
+def reconstruct(photo, ply, preview, crop=None, progress=None, device="cpu"):
     if progress is None:
         progress = ExportProgress()
     source = RUNTIME / "source" / "ml-sharp-main" / "src"
@@ -133,8 +133,11 @@ def reconstruct(photo, ply, preview, crop=None, progress=None):
         model.load_state_dict(params, assign=True)
         del params
         model.eval()
-        progress.update(16, "正在估计照片深度")
         with ExitStack() as hooks:
+            from sharp_device import PatchDevice
+            accelerator = PatchDevice(device, progress)
+            accelerator.setup(model, hooks)
+            progress.update(16, f"{accelerator.backend} · 正在估计照片深度")
             track_inference(model, progress, hooks)
             gaussians = predict_image(model, image, focal, torch.device("cpu"))
         del model
@@ -175,7 +178,7 @@ def wallpaper_title(photo, name=None, suffix=""):
     return title
 
 
-def export(photo, destination, mode, crop=None, quality="1080p", name=None, background=None):
+def export(photo, destination, mode, crop=None, quality="1080p", name=None, background=None, device="cpu"):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
     title = wallpaper_title(photo, name)
@@ -193,7 +196,7 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None, back
         ply = work / "scene.ply"
         progress = ExportProgress()
         progress.update(0, "正在读取照片和推理环境")
-        reconstruct(photo, ply, project / "preview.jpg", crop, progress)
+        reconstruct(photo, ply, project / "preview.jpg", crop, progress, device)
         progress.update(94, "正在生成网页壁纸")
         built = subprocess.run([node, str(APP_DIR / "build.mjs"), str(ply), str(project), quality],
                                capture_output=True, encoding="utf-8", errors="replace",
@@ -251,12 +254,13 @@ if __name__ == "__main__":
     parser.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     parser.add_argument("--name", help="作品名称，默认使用照片文件名（不含扩展名）")
     parser.add_argument("--background", choices=("auto", "cpu", "dml"), help="补全遮挡背景并选择补全设备")
+    parser.add_argument("--device", choices=("auto", "cpu", "dml"), default="auto", help="选择 SHARP 编码设备")
     parser.add_argument("--quality", choices=("720p", "1080p", "1440p", "4k", "original"), default="1080p")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     try:
         result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality, args.name,
-                        args.background)
+                        args.background, args.device)
         report("RESULT", result)
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)

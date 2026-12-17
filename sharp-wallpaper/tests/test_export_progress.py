@@ -39,7 +39,7 @@ class ExportProgressTest(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         photo = root / "照片.jpg"
         photo.touch()
-        def reconstruct(photo, ply, preview, crop, progress):
+        def reconstruct(photo, ply, preview, crop, progress, device):
             preview.write_bytes(b"preview")
             (preview.parent / "original.png").write_bytes(b"full image")
             exporter.write_texture(Image.new("RGB", (20, 10)), preview.parent / "texture.js")

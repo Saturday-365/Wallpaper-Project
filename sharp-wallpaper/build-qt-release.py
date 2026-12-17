@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -74,7 +74,7 @@ def add_qt(payload):
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
     for name in ("qt_prototype.py", "qt_design.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "inpaint.py",
-                 "background.py"):
+                 "background.py", "sharp_device.py"):
         shutil.copyfile(APP / name, payload / name)
 
 

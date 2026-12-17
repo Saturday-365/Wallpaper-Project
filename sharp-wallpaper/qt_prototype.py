@@ -205,6 +205,16 @@ class Studio(QMainWindow):
         controls.addLayout(quality_row)
         self.pixels = label("选择照片后显示可用像素", "muted")
         controls.addWidget(self.pixels)
+        encoder_row = QHBoxLayout()
+        encoder_row.addWidget(QLabel("场景编码"))
+        self.encoder = ChoiceBox()
+        self.encoder.setAccessibleName("SHARP 场景编码设备")
+        for text, key in [("自动选择", "auto"), ("显卡 + CPU", "dml"), ("仅 CPU", "cpu")]:
+            self.encoder.addItem(text, key)
+        self.encoder.setCurrentIndex(max(0, self.encoder.findData(self.settings.value("encoder", "auto"))))
+        self.encoder.setToolTip("自动模式优先通过 DirectML 加速 SHARP 分块编码，其他步骤使用 CPU。")
+        encoder_row.addWidget(self.encoder, 1)
+        controls.addLayout(encoder_row)
         layer_row = QHBoxLayout()
         layer_row.addWidget(QLabel("遮挡背景"))
         self.layers = ChoiceBox()
@@ -376,12 +386,14 @@ class Studio(QMainWindow):
             return
         python = RUNTIME / ("python/python.exe" if (RUNTIME / "python").is_dir() else "venv/Scripts/python.exe")
         args = ["-B", "-X", "utf8", "-u", str(APP_DIR / "export_wallpaper.py"), str(self.photo),
-                str(folder), self.mode.currentData(), "--quality", self.quality.currentData(), "--name=" + title]
+                str(folder), self.mode.currentData(), "--quality", self.quality.currentData(), "--name=" + title,
+                "--device", self.encoder.currentData()]
         if self.view.crop != self.view.bounds:
             args.extend(["--crop", *map(str, self.view.crop_pixels())])
         env = QProcessEnvironment.systemEnvironment()
         env.insert("SHARP_WALLPAPER_MODEL", str(model))
         self.background_status = ""
+        self.encoder_status = ""
         fill = self.models.lama.model
         if self.layers.currentData() != "off":
             if fill and fill.is_file():
@@ -419,6 +431,8 @@ class Studio(QMainWindow):
                 self.result = Path(value)
             elif kind == "BACKGROUND":
                 self.background_status = value
+            elif kind == "ENCODER":
+                self.encoder_status = f"编码 {value}"
 
     def read_errors(self):
         self.errors.extend(bytes(self.process.readAllStandardError()))
@@ -434,13 +448,14 @@ class Studio(QMainWindow):
         self.read_errors()
         self.set_busy(False)
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
-            note = getattr(self, "background_status", "")
+            note = "　".join(filter(None, (getattr(self, "encoder_status", ""), getattr(self, "background_status", ""))))
             self.status.setText(f"100%　已导出　{self.result}" + (f"　{note}" if note else ""))
             self.guide.set_export(self.result)
             self.preview.set_latest(self.result)
             self.settings.setValue("destination", self.destination.text().strip())
             self.settings.setValue("quality", self.quality.currentData())
             self.settings.setValue("background", self.layers.currentData())
+            self.settings.setValue("encoder", self.encoder.currentData())
             self.settings.setValue("format", self.mode.currentData())
             self.settings.setValue("lastExport", str(self.result))
             self.settings.sync()

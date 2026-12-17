@@ -15,7 +15,7 @@
 
 ## Qt 制作界面
 
-下文对应源码版 v1.9.0。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换五个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
+下文对应源码版 v1.9.1。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换五个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 
@@ -112,6 +112,12 @@
 
 同名输出会自动添加编号。模型推理在制作端本地完成，播放端只需要 Wallpaper Engine。
 
+## 场景编码设备
+
+v1.9.1 的“场景编码”控制 SHARP 的分块图像编码。默认自动选择 DirectML 加速，其他阶段仍由 CPU 完成。如驱动、运行库或模型结构不兼容，会回到 CPU。可选“仅 CPU”以减少显存使用，或“显卡 + CPU”强制要求加速可用。命令行参数为 `--device auto`、`--device cpu` 和 `--device dml`。扩图和遮挡补全有单独的设备设置。
+
+支持 DirectML 的 Windows 显卡可走同一条路径，无需下载 CUDA 版 PyTorch。三张测试照片在 Radeon Pro 5500M 上完成混合重建，单张用时约 81–83 秒，纯 CPU 约 112–122 秒。计时只包含重建和写出 PLY，不含背景补全与打包。两种设备的浮点结果有微小差异。不同驱动和显卡速度可能不同，NVIDIA 未实机验证。
+
 ## 遮挡背景与分层视差
 
 从 v1.9.0 起，制作页的“遮挡背景”默认设为“自动”。已校验 LaMa 时会在导出时补全被前景挡住的部分，没有模型时仍可生成普通 SHARP 壁纸。选“开启”会要求先准备补全模型，选“关闭”可用于对照。设备与智能扩图页共用。预览页显示补全点数。未找到可靠遮挡时不添加背景层。
@@ -187,7 +193,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.9.0
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.9.1
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。新版 ZIP 完整性和安装程序文件头检查通过、两个文件均放入 `dist` 后，构建脚本会清理该目录顶层严格匹配工作台命名的低版本安装包和便携包。需要留档时请先移入子目录。模型、设置、作品和其他文件不在清理范围内。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。
