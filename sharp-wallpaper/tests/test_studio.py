@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QProcess, QSize, Qt
+from PySide6.QtCore import QMimeData, QProcess, QSize, Qt, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QScrollArea
 from PIL import Image
@@ -78,12 +78,47 @@ class StudioTest(unittest.TestCase):
     def test_model_status_opens_management(self):
         window = self.window
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "模型未就绪")
+        self.assertEqual(window.model_status.text(), "待下载  0/2")
         window.model_status.click()
         self.assertIs(window.tabs.currentWidget(), window.models)
         window.models.model = self.temp / "test.pt"
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "模型已就绪")
+        self.assertEqual(window.model_status.text(), "模型可用  1/2")
+        self.assertIn("LaMa · 扩图和遮挡补全　未就绪", window.model_status.toolTip())
+        window.models.lama.model = self.temp / "lama.onnx"
+        window.models.lama.idle()
+        self.assertEqual(window.model_status.text(), "模型就绪  2/2")
+
+    def test_navigation_fits_and_expansion_keeps_crop(self):
+        window = self.window
+        bar = window.tabs.tabBar()
+        for width in (900, 780, 1160):
+            window.resize(width, 580)
+            self.app.processEvents()
+            self.assertTrue(bar.rect().contains(bar.tabRect(4)))
+        path = self.temp / "竖图.png"
+        Image.new("RGB", (400, 800)).save(path)
+        window.open_photo(path)
+        window.ratio.setCurrentText("1:1")
+        window.to_expand.click()
+        self.assertIs(window.tabs.currentWidget(), window.expand)
+        self.assertEqual(window.expand.canvas.size_px, (400, 800))
+        self.assertEqual(window.view.crop_pixels(), (0, 200, 400, 400))
+
+    def test_preview_drop_filters_and_never_moves_files(self):
+        page = self.window.preview
+        event = Mock()
+        data = QMimeData()
+        event.mimeData.return_value = data
+        for path in [self.temp, self.temp / "作品.ZIP", self.temp / "project.json", self.temp / "index.html"]:
+            data.setUrls([QUrl.fromLocalFile(str(path))])
+            with patch.object(page, "open_project") as load:
+                page.dropEvent(event)
+                load.assert_called_once_with(path)
+                event.setDropAction.assert_called_with(Qt.DropAction.CopyAction)
+        for items in ([QUrl("https://example.com/a.zip")], [QUrl.fromLocalFile("a.png")], [], [QUrl(), QUrl()]):
+            data.setUrls(items)
+            self.assertIsNone(page.dropped_project(event))
 
     def test_preview_aspect_and_framing(self):
         page = self.window.preview

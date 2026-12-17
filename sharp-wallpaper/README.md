@@ -15,9 +15,11 @@
 
 ## Qt 制作界面
 
-下文对应源码版 v1.9.1。上方下载链接仍指向已发布的 v1.4.3。新版顶部可切换五个页面，点击右上角的模型状态可直接进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
+下文对应源码版 v2.0.0。上方下载链接仍指向已发布的 v1.4.3。新版以柔光底图、半透明面板和分段导航呈现五个页面，按 `Ctrl+1` 到 `Ctrl+5` 可直接切换。右上角显示两个模型的就绪数量，悬停查看各自状态，点击进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
+
+从制作页点“扩展原图”可以把未经裁切的照片送入智能扩图，返回时仍保留原选区。点“用这张图制作壁纸”才会载入新的 PNG。预览页支持直接拖入一个本地项目文件夹、`project.json`、`index.html` 或 ZIP，工作台只解析场景数据，不执行作品中的网页脚本。
 
 ### 从照片到壁纸
 
@@ -193,7 +195,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
 ```powershell
-.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 1.9.1
+.\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py --version 2.0.0
 ```
 
 脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。新版 ZIP 完整性和安装程序文件头检查通过、两个文件均放入 `dist` 后，构建脚本会清理该目录顶层严格匹配工作台命名的低版本安装包和便携包。需要留档时请先移入子目录。模型、设置、作品和其他文件不在清理范围内。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。

@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "1.9.1"
+VERSION = "2.0.0"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -122,7 +122,7 @@ def build(version):
         (payload / "使用说明.txt").write_text(
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
-            "在“壁纸预览”中选择项目文件夹或导出的 ZIP，移动鼠标查看视差效果。\n"
+            "SHARP 用于空间重建，LaMa 用于智能扩图和遮挡补全。可在制作页点“扩展原图”，在预览页拖入项目文件夹或 ZIP。\n"
             "视差动画下可调节“颗粒抑制”和“原图纹理”，新作品默认 60% 和 80%。两项设为 0 可对照旧版效果。工作台的调整只影响本次预览。\n"
             "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
@@ -134,7 +134,8 @@ def build(version):
         system = Path(os.environ["WINDIR"])
         clean_env = {**os.environ, "PATH": os.pathsep.join(map(str, (system / "System32", system)))}
         subprocess.run([payload / "runtime/python/python.exe", "-B", "-X", "utf8", "-c",
-                        "from qt_prototype import Studio; from qt_model_worker import check; import torch"],
+                        "from qt_prototype import Studio; from export_wallpaper import RUNTIME; import sys, torch; "
+                        "sys.path.insert(0, str(RUNTIME / 'inpaint')); import onnx, onnxruntime, sharp_device, background"],
                        cwd=stage, env=clean_env, check=True)
         prefix = f"SharpWallpaper-Qt-{version}-Windows-x64"
         portable = stage / f"{prefix}-Lite.zip"

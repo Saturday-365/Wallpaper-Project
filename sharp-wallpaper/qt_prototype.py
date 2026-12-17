@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSize, QStandardPaths, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QProgressBar, QPushButton,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from export_wallpaper import APP_DIR, RUNTIME, USER_DATA, wallpaper_title
 from qt_crop_view import CropView
 from qt_expand import ExpandPage
-from qt_design import ACCENT, STYLE, SURFACE, ChoiceBox, Inspector, PathEdit
+from qt_design import ACCENT, STYLE, SURFACE, Backdrop, ChoiceBox, Inspector, PathEdit, symbol
 from qt_workspace_pages import GuidePage, ModelPage
 from qt_wallpaper_preview import PreviewPage
 
@@ -81,7 +81,7 @@ class Studio(QMainWindow):
         root = QWidget()
         root.setObjectName("root")
         self.tabs = QTabWidget()
-        shell = QWidget()
+        shell = Backdrop()
         frame = QVBoxLayout(shell)
         frame.setContentsMargins(0, 14, 0, 0)
         frame.addWidget(self.tabs)
@@ -101,12 +101,15 @@ class Studio(QMainWindow):
         logo = QLabel()
         logo.setPixmap(self.windowIcon().pixmap(QSize(30, 30), self.devicePixelRatioF()))
         mark.addWidget(logo)
-        mark.addWidget(label("空间壁纸工作台", "section"))
+        self.brand_name = label("空间壁纸工作台", "section")
+        mark.addWidget(self.brand_name)
         self.tabs.setCornerWidget(brand, Qt.Corner.TopLeftCorner)
         self.model_status = QPushButton("正在检查模型…")
-        self.model_status.setObjectName("soft")
+        self.model_status.setObjectName("badge")
         self.model_status.clicked.connect(lambda: self.tabs.setCurrentWidget(self.models))
-        self.models.status_changed.connect(self.model_status.setText)
+        for page in (self.models, self.models.lama):
+            page.status_changed.connect(self.refresh_models)
+        self.refresh_models()
         badge = QWidget()
         badge_layout = QHBoxLayout(badge)
         badge_layout.setContentsMargins(0, 0, 22, 0)
@@ -121,10 +124,12 @@ class Studio(QMainWindow):
         self.choose = QPushButton("选择照片…")
         self.choose.setObjectName("soft")
         self.choose.clicked.connect(self.pick_photo)
+        self.choose.setIcon(symbol("photo", "#0759ba"))
         header.addWidget(self.choose)
         self.open_result = QPushButton("打开导出位置")
         self.open_result.clicked.connect(self.guide.open_export)
         self.open_result.setEnabled(False)
+        self.open_result.setIcon(symbol("folder"))
         header.addWidget(self.open_result)
         projects = QPushButton("打开 myprojects")
         projects.clicked.connect(self.guide.open_projects)
@@ -146,6 +151,12 @@ class Studio(QMainWindow):
         toolbar.addWidget(self.filename, 1)
         self.fit = QPushButton("适应窗口")
         self.fit.clicked.connect(self.view.fit_photo)
+        self.to_expand = QPushButton("扩展原图")
+        self.to_expand.setToolTip("使用未裁切的照片进行智能扩图，保留制作页的选区。")
+        self.to_expand.setIcon(symbol("expand"))
+        self.to_expand.clicked.connect(self.expand_original)
+        self.to_expand.hide()
+        toolbar.addWidget(self.to_expand)
         toolbar.addWidget(self.fit)
         editor.addLayout(toolbar)
         self.filename.hide()
@@ -248,6 +259,11 @@ class Studio(QMainWindow):
         self.destination = PathEdit(folder if Path(folder).is_absolute() else str(Path(pictures) / "空间壁纸"))
         self.expand = ExpandPage(self, RATIOS, load_preview)
         self.tabs.insertTab(2, self.expand, "智能扩图")
+        self.tab_icons = [symbol(name) for name in ("photo", "eye", "expand", "layers", "book")]
+        self.compact = None
+        for index in range(self.tabs.count()):
+            self.tabs.setTabToolTip(index, f"{self.tabs.tabText(index)}  Ctrl+{index+1}")
+            QShortcut(f"Ctrl+{index+1}", self, activated=lambda i=index: self.tabs.setCurrentIndex(i))
         self.destination.setAccessibleName("保存位置")
         self.destination.setToolTip(self.destination.text())
         self.destination.textChanged.connect(self.destination.setToolTip)
@@ -288,6 +304,37 @@ class Studio(QMainWindow):
             self.preview.set_latest(Path(last))
             self.open_result.setEnabled(Path(last).exists())
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # 窄窗口优先保留完整的页面名称，避免系统的滚动箭头压住最后一个标签。
+        self.brand_name.setVisible(self.width() >= 890)
+        compact = self.width() < 810
+        if compact != self.compact:
+            self.compact = compact
+            for index, icon in enumerate(self.tab_icons):
+                self.tabs.setTabIcon(index, QIcon() if compact else icon)
+
+    def refresh_models(self):
+        pages = (self.models, self.models.lama)
+        ready = sum(bool(page.model) for page in pages)
+        busy = any(page.operation for page in pages)
+        label = "正在检查" if busy else "模型就绪" if ready == 2 else "模型可用" if ready else "待下载"
+        if any(page.operation == "download" for page in pages):
+            label = "下载中"
+        self.model_status.setText(f"{label}  {ready}/2")
+        self.model_status.setIcon(symbol("dot", "#13a078" if ready == 2 else "#2278da" if busy else "#ce7b0d"))
+        lines = []
+        for name, page in zip(("SHARP · 空间重建", "LaMa · 扩图和遮挡补全"), pages):
+            state = {"check": "检查中", "download": "下载中"}.get(page.operation)
+            lines.append(f"{name}　{state or ('已就绪' if page.model else '未就绪')}")
+        self.model_status.setToolTip("\n".join(lines))
+        self.model_status.setAccessibleDescription("，".join(lines))
+
+    def expand_original(self):
+        self.tabs.setCurrentWidget(self.expand)
+        if not self.expand.busy() and self.expand.source != self.photo:
+            self.expand.open(self.photo)
+
     def show_result(self):
         # 用户可能已在预览页打开其他作品，始终定位到这次导出的成品。
         self.preview.pending_latest = self.preview.loaded != self.result
@@ -317,6 +364,7 @@ class Studio(QMainWindow):
             self.photo.name, Qt.TextElideMode.ElideMiddle, 198))
         self.filename.show()
         self.generate.setEnabled(True)
+        self.to_expand.show()
         self.fit.show()
         self.choose.setText("更换照片…")
         self.ratio.setEnabled(True)

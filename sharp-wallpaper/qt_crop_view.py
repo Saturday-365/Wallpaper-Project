@@ -4,7 +4,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
-from qt_design import CANVAS, SURFACE, paint_welcome
+from qt_design import CANVAS, paint_welcome, surround
 
 
 class CropView(QGraphicsView):
@@ -202,9 +202,9 @@ class CropView(QGraphicsView):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             frame = QRectF(self.viewport().rect())
             outside = QPainterPath()
-            outside.addRect(frame)
+            outside.addRect(frame.adjusted(-1, -1, 1, 1))
             outside.addRoundedRect(frame, 15, 15)
-            painter.fillPath(outside, QColor(SURFACE))
+            painter.fillPath(outside, surround(self.viewport()))
             if self.drag_active:
                 painter.setPen(QPen(QColor("#71bcff"), 3))
                 painter.drawRoundedRect(frame.adjusted(2, 2, -2, -2), 13, 13)

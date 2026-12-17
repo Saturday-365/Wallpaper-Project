@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from export_wallpaper import APP_DIR
 from preview_scene import load_scene
-from qt_design import CANVAS, ChoiceBox, Inspector, paint_welcome
+from qt_design import CANVAS, ChoiceBox, Inspector, paint_welcome, surround
 
 
 PREVIEW_RATIOS = ((16, 9), (16, 10), (4, 3), (5, 4), (3, 2), (21, 9), (32, 9),
@@ -60,7 +60,7 @@ class PreviewBorder(QWidget):
         picture = QRectF(self.parentWidget().viewport.geometry())
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            for rect, color in ((picture, QColor(CANVAS)), (frame, self.palette().window())):
+            for rect, color in ((picture, QColor(CANVAS)), (frame, surround(self))):
                 outside = QPainterPath()
                 # 在分数缩放下覆盖边缘的半个物理像素，避免圆角外侧漏出细线。
                 outside.addRect(frame.adjusted(-1, -1, 1, 1))
@@ -407,7 +407,7 @@ class EmptyPreview(QPushButton):
     def paintEvent(self, event):
         with QPainter(self) as painter:
             if self.text() == "点击选择已导出的壁纸":
-                paint_welcome(painter, self.rect(), self.text(), "支持项目文件和 ZIP 压缩包", self.hasFocus())
+                paint_welcome(painter, self.rect(), self.text(), "也可拖入项目文件夹、项目文件或 ZIP", self.hasFocus())
             else:
                 painter.fillRect(self.rect(), QColor(CANVAS))
                 painter.setPen(Qt.GlobalColor.white)
@@ -419,6 +419,7 @@ class PreviewPage(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("root")
+        self.setAcceptDrops(True)
         self.latest = self.loaded = self.job = None
         self.pending_latest = False
         self.canvas = None
@@ -556,6 +557,27 @@ class PreviewPage(QWidget):
             self.pending_latest = bool(path)
         self.latest = path
         self.last.setEnabled(bool(self.job is None and path and path.exists()))
+
+    def dropped_project(self, event):
+        urls = event.mimeData().urls()
+        if self.job is not None or len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        path = Path(urls[0].toLocalFile())
+        if path.is_dir() or path.name.lower() in ("project.json", "index.html") or path.suffix.lower() == ".zip":
+            return path
+        return None
+
+    def dragEnterEvent(self, event):
+        if self.dropped_project(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        path = self.dropped_project(event)
+        if path:
+            # 复用场景读取器，只解析作品数据，绝不运行拖入的网页。
+            self.open_project(path)
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
 
     def pick_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择空间壁纸", "", "空间壁纸 (project.json index.html *.zip)")

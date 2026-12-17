@@ -55,7 +55,10 @@ class ModelPage(QWidget):
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             outer.addWidget(scroll)
             content = QWidget()
+            scroll.setObjectName("inspector")
             scroll.setWidget(content)
+            scroll.viewport().setAutoFillBackground(False)
+            content.setAutoFillBackground(False)
             page = QVBoxLayout(content)
             page.setContentsMargins(22, 16, 22, 18)
             heading = QLabel("模型管理")
@@ -66,7 +69,7 @@ class ModelPage(QWidget):
         title = QLabel("LaMa 画面补全" if fill else "SHARP 空间照片模型")
         title.setObjectName("section")
         layout.addWidget(title)
-        layout.addWidget(paragraph("扩图使用约 93 MB 的独立模型，下载后可离线使用。" if fill else
+        layout.addWidget(paragraph("智能扩图与遮挡背景补全共用这个约 93 MB 的模型，下载后可离线使用。" if fill else
                                    "首次制作需要约 2.81 GB 的模型。已有模型会自动校验，准备好后即可离线制作。"))
         self.state = paragraph("正在检查本机模型…")
         layout.addWidget(self.state)
@@ -133,7 +136,7 @@ class ModelPage(QWidget):
                 self.state.setText(value)
             elif kind == "READY":
                 self.model = Path(value)
-                self.state.setText("模型已就绪，可以扩图。" if self.fill else "模型已就绪，可切换到“制作壁纸”。")
+                self.state.setText("模型已就绪，可以扩图和补全遮挡背景。" if self.fill else "模型已就绪，可切换到“制作壁纸”。")
                 self.location.setText(f"正在使用　{value}")
                 self.progress.setRange(0, 100)
                 self.progress.setValue(100)
