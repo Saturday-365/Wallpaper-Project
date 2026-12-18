@@ -1,13 +1,13 @@
 # Qt 空间壁纸工作台
 
-把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v2.0.0 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v2.0.0)
+把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v2.1.1 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v2.1.1)
 
 ## 安装与升级 Qt 工作台
 
 | 拿到的文件 | 使用方法 |
 | --- | --- |
-| [SharpWallpaper-Qt-2.0.0-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.0.0/SharpWallpaper-Qt-2.0.0-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
-| [SharpWallpaper-Qt-2.0.0-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.0.0/SharpWallpaper-Qt-2.0.0-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
+| [SharpWallpaper-Qt-2.1.1-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.1/SharpWallpaper-Qt-2.1.1-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
+| [SharpWallpaper-Qt-2.1.1-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.1/SharpWallpaper-Qt-2.1.1-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
 
 两种包均自带 Python、Node.js、Qt 和 CPU、DirectML 推理依赖。打开“模型管理”检查本机模型；若尚未安装，点击“下载模型”，校验完成后即可离线制作。播放端只需 Wallpaper Engine 和导出的作品。
 
@@ -15,7 +15,7 @@
 
 ## Qt 制作界面
 
-源码版 v2.1.1 以柔光底图、半透明面板和分段导航呈现五个页面，按 `Ctrl+1` 到 `Ctrl+5` 可直接切换。右上角显示两个模型的就绪数量，悬停查看各自状态，点击进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
+v2.1.1 以柔光底图、半透明面板和分段导航呈现五个页面，按 `Ctrl+1` 到 `Ctrl+5` 可直接切换。右上角显示两个模型的就绪数量，悬停查看各自状态，点击进入“模型管理”。小窗口可以滚动右侧参数，底部主操作始终可见。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 
@@ -138,7 +138,7 @@ v1.9.1 的“场景编码”控制 SHARP 的分块图像编码。默认自动选
 
 ## 智能扩图
 
-从 v2.1.0 起，竖图扩宽建议先试 SDXL。上方 v2.0.0 下载包只有 LaMa。两种模型独立，原片和提示词都在本机处理。
+从 v2.1.0 起，竖图扩宽建议先试 SDXL。小范围补边可选择 LaMa。两种模型独立，原片和提示词都在本机处理。
 
 ### SDXL 生成式扩图
 
