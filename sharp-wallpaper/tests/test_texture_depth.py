@@ -61,7 +61,13 @@ class TextureDepthTest(unittest.TestCase):
         shifted = sample()
         self.assertIsNotNone(canvas.reference)
         canvas.mouse = (0., 0.)
-        self.assertGreater(sample()[0], shifted[0] + 10)
+        centered = sample()
+        canvas.detail = 0
+        center_baseline = sample()
+        # 正中心也压低前后景交界的纹理，无遮挡处继续保留照片细节。
+        self.assertAlmostEqual(centered[0], center_baseline[0], delta=7)
+        self.assertGreater(centered[1], center_baseline[1] + 10)
+        canvas.detail = 80
         canvas.mouse = (1., 0.)
         canvas.detail = 0
         baseline = sample()
@@ -104,7 +110,7 @@ class TextureDepthTest(unittest.TestCase):
                 a, b = sample(color, **kwargs)
                 self.assertAlmostEqual(a, b, delta=2)
 
-    def test_mixed_depth_fades_gradually_and_returns_to_center(self):
+    def test_mixed_depth_stays_muted_through_center(self):
         canvas = self.canvas
 
         def sweep(background_z):
@@ -117,35 +123,35 @@ class TextureDepthTest(unittest.TestCase):
             scene.detail = 100
             canvas.set_scene(scene, self.texture)
             values = []
-            for i in [*range(17), *range(15, -1, -1)]:
+            for i in [*range(-16, 17), *range(15, -17, -1)]:
                 canvas.mouse = (i / 16, 0.)
                 frame = canvas.grabFramebuffer()
                 values.append(frame.pixelColor(frame.width()//2, frame.height()//2).red())
             self.assertEqual(canvas.gl.glGetError(), 0)
             self.assertEqual(values, values[::-1])
-            return values[:17]
+            return values[:33]
 
         flat = sweep(1.)
         moderate = sweep(2.)
         mixed = sweep(4.)
-        # 即使颜色反差不大，拉开视差后也要分离前后层，并避免在回中时突然跳变。
-        self.assertAlmostEqual(flat[0], moderate[0], delta=1)
+        # 同深度平面保留纹理，混合边缘在中心两侧不会重新变亮。
+        self.assertLess(moderate[16], flat[16] - 10)
+        self.assertLess(mixed[16], flat[16] - 25)
         self.assertLessEqual(moderate[-1], 133)
         self.assertLessEqual(mixed[-1], moderate[-1])
         self.assertLessEqual(max(abs(a - b) for a, b in zip(moderate, moderate[1:])), 5)
-        self.assertAlmostEqual(flat[0], mixed[0], delta=1)
+        self.assertLessEqual(max(mixed[12:21]) - min(mixed[12:21]), 4)
         self.assertLessEqual(max(flat) - min(flat), 10)
         self.assertLess(mixed[-1], flat[-1] - 10)
         for a, b in zip(mixed, mixed[1:]):
             self.assertLessEqual(abs(a - b), 5)
-            self.assertLessEqual(b, a + 1)
 
         # 高反差原片与灰色高斯重叠。中等深度差也应收回错位的亮边，平面保留纹理。
         dpr = canvas.devicePixelRatioF()
         canvas.resize(round(256 / dpr), round(128 / dpr))
         self.texture.fill(QColor(210, 210, 210))
         flat, mixed = sweep(1.), sweep(2.)
-        self.assertAlmostEqual(mixed[0], flat[0], delta=1)
+        self.assertLess(mixed[16], flat[16] - 25)
         self.assertGreater(flat[-1], 160)
         self.assertLess(mixed[-1], 138)
 

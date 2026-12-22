@@ -22,6 +22,11 @@ float textureConfidence(vec2 uv, float colorError, out float stability, inout fl
     float visible = (1. - smoothstep(0., 2., gap)) * smoothstep(.01, .15, ref.g);
     float spread = sqrt(max(0., moments.y - mean * mean));
     float relativeSpread = spread / max(mean, .001);
+    // 固定从原视角判断混合轮廓与被挡住的后景，跨过画面中心时也保持淡化。
+    float relativeBehind = (mean - depthMotion.x) / max(mean, .001);
+    float contour = smoothstep(.055, .18, relativeSpread);
+    float hidden = smoothstep(.06, .25, relativeBehind);
+    float contourWeight = 1. - .95 * max(contour, hidden);
     float mixedDepth = smoothstep(.06, .22, relativeSpread);
     float offset = spread * depthMotion.y;
     // 被拒绝的原图纹理下仍可能有悬浮点。仅在分层后减弱与原片冲突的半透明点。
@@ -29,7 +34,7 @@ float textureConfidence(vec2 uv, float colorError, out float stability, inout fl
         float conflict = smoothstep(.04, .22, colorError);
         float weak = 1. - smoothstep(.50, .96, tint.a);
         // 保留实心前景、低覆盖区和遮挡后真正的背景，避免露底。
-        float rear = smoothstep(.05, .40, (mean - depthMotion.x) / max(mean, .001));
+        float rear = smoothstep(.05, .40, relativeBehind);
         float support = smoothstep(.70, .97, ref.g) * (1. - .5 * rear);
         float strength = smoothstep(0., .65, detail) * smoothstep(0., .60, smoothing);
         alpha *= 1. - .94 * strength * support * mixedDepth * smoothstep(0., 1.6, offset) * conflict * weak;
@@ -54,7 +59,7 @@ float textureConfidence(vec2 uv, float colorError, out float stability, inout fl
     float risk = max(mixedDepth, smoothstep(0., 1., gap));
     stability = 1. - risk;
     float colorPenalty = motionWeight * smoothstep(.08, .34, colorError) * mix(.5, 1., risk);
-    return visible * (1. - rejection) * (1. - colorPenalty);
+    return contourWeight * visible * (1. - rejection) * (1. - colorPenalty);
 }
 
 vec3 blendPhoto(vec3 paint, inout float alpha) {

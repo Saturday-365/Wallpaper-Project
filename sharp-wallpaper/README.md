@@ -1,13 +1,13 @@
 # Qt 空间壁纸工作台
 
-把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v2.1.1 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v2.1.1)
+把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v2.1.4 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v2.1.4)
 
 ## 安装与升级 Qt 工作台
 
 | 拿到的文件 | 使用方法 |
 | --- | --- |
-| [SharpWallpaper-Qt-2.1.1-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.1/SharpWallpaper-Qt-2.1.1-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
-| [SharpWallpaper-Qt-2.1.1-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.1/SharpWallpaper-Qt-2.1.1-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
+| [SharpWallpaper-Qt-2.1.4-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.4/SharpWallpaper-Qt-2.1.4-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
+| [SharpWallpaper-Qt-2.1.4-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.4/SharpWallpaper-Qt-2.1.4-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
 
 两种包均自带 Python、Node.js、Qt 和 CPU、DirectML 推理依赖。打开“模型管理”检查本机模型；若尚未安装，点击“下载模型”，校验完成后即可离线制作。播放端只需 Wallpaper Engine 和导出的作品。
 
@@ -64,6 +64,8 @@
 1.7.1 在视角移动时，根据原片颜色、深度分布与覆盖率减弱部分半透明悬浮点。建议先试默认的颗粒抑制 60% 和原图纹理 80%。关闭任意一项都会停用这一处理。居中时保留原有画面。
 
 工作台可以直接预览包含原图的旧作品。若“原图纹理”为 0，请调高后再对比。要在 Wallpaper Engine 中使用新的纹理处理，请用源照片重新导出。无需下载新模型。
+
+v2.1.4 根据原视角深度持续淡化前后景交界和被遮住的后景纹理，减少鼠标经过画面中心时人物轮廓上的亮线。深度一致的区域仍保留原片细节。
 
 工作台直接从静态照片生成预览纹理。网页通过 `texture.js` 加载最长边 4096 像素的 JPEG 纹理，无需联网。两者可能有轻微的采样和压缩差异。静态原图仍保留裁切后的完整分辨率。复制作品时请保留所有文件，包括照片和纹理。
 

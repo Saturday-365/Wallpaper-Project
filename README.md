@@ -4,13 +4,13 @@
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
-| 在 Windows x64 上制作壁纸 | 下载 v2.1.1 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.1/SharpWallpaper-Qt-2.1.1-Windows-x64-Setup.exe)或[便携 ZIP](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.1/SharpWallpaper-Qt-2.1.1-Windows-x64-Lite.zip)，在“模型管理”下载 SHARP（约 2.81 GB）即可制作壁纸。智能扩图使用 SDXL。 |
+| 在 Windows x64 上制作壁纸 | 下载 v2.1.4 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.4/SharpWallpaper-Qt-2.1.4-Windows-x64-Setup.exe)或[便携 ZIP](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.1.4/SharpWallpaper-Qt-2.1.4-Windows-x64-Lite.zip)，在“模型管理”下载 SHARP（约 2.81 GB）即可制作壁纸。智能扩图使用 SDXL。 |
 | 按账号和日期下载微博图片，按月打包 | 在 Chrome 或 Edge 安装[微博图片归档助手](tampermonkey/README.md)，从目标账号主页开始扫描。 |
 | 批量修复图片固定区域、按日期整理，或导入微博数据 | 启动 Windows 桌面归档器，在“本地图片整理”中选择图片或月度 ZIP；“微博数据归档”可导入 JSON 或详情 HTML。 |
 
-模型就绪后，拖入照片，填写壁纸名称并导出项目文件夹或 ZIP。可选填固定后缀，重启后仍会保留。在“壁纸预览”和 Wallpaper Engine 的“显示模式”中都可以切换静态原图与视差动画。要在 Wallpaper Engine 中使用，从制作页右上角点击“打开 myprojects”，将解压好的作品文件夹复制进去。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v2.1.1 更新说明](docs/releases/v2.1.1.md)
+模型就绪后，拖入照片，填写壁纸名称并导出项目文件夹或 ZIP。可选填固定后缀，重启后仍会保留。在“壁纸预览”和 Wallpaper Engine 的“显示模式”中都可以切换静态原图与视差动画。要在 Wallpaper Engine 中使用，从制作页右上角点击“打开 myprojects”，将解压好的作品文件夹复制进去。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v2.1.4 更新说明](docs/releases/v2.1.4.md)
 
-源码版 v2.1.3 使用 SHARP 原生高斯点渲染分层视差，默认帧率上限为 30 FPS。旧作品可从原片重新导出以更新播放器。在“模型管理 → 旧版模型清理”可删除旧版 LaMa 下载。智能扩图支持本机 SDXL，可用 NVIDIA 显卡或 CPU 检查、导入和下载对应组件。
+v2.1.4 使用 SHARP 原生高斯点渲染分层视差，减少鼠标经过画面中心时人物轮廓上的纹理亮线，默认帧率上限为 30 FPS。旧作品可从原片重新导出以更新播放器。在“模型管理 → 旧版模型清理”可删除旧版 LaMa 下载。智能扩图支持本机 SDXL，可检查、导入和下载 NVIDIA 显卡或 CPU 所需的组件。
 
 [Apple SHARP 模型许可](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL)限定非商业科学研究和学术开发，明确排除产品开发和商业用途。按需下载不会改变模型的授权范围。
 
