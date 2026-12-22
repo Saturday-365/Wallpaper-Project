@@ -19,7 +19,6 @@ class Scene:
     smoothing: int = 0
     detail: int = 0
     framing: int = 50
-    lightweight: bool = False
 
 
 def read_original(source, size):
@@ -71,6 +70,17 @@ def read_scene(manifest, stream, fallback, cancelled):
         raise InterruptedError
     if len(data) != length:
         raise ValueError("场景数据不完整。")
+    if camera.pop("backgroundPoints", 0):
+        # 旧补全点把 Z 方差写为负数，原生点的 X 方差符号曾被借作离群标记。
+        points = bytearray()
+        for offset in range(0, length, 40):
+            if not data[offset + 35] & 0x80:
+                data[offset + 15] &= 0x7F
+                points.extend(data[offset:offset + 40])
+        if not points:
+            raise ValueError("旧场景缺少原生高斯点。")
+        data = points
+        camera.pop("floatingPoints", None)
     properties = project.get("general", {}).get("properties", {})
 
     def slider(key, default):
@@ -83,9 +93,7 @@ def read_scene(manifest, stream, fallback, cancelled):
     # 旧作品初次预览保持原有覆盖范围，也可在工作台临时试调。
     return Scene(str(project.get("title") or fallback), camera, slider("parallax", 50),
                  bytes(data), smoothing=slider("smoothing", 0), detail=slider("detail", 0),
-                 framing=slider("framing", 50),
-                 lightweight=isinstance(properties.get("renderer"), dict) and
-                 properties["renderer"].get("value") == "light")
+                 framing=slider("framing", 50))
 
 
 def load_scene(path, cancelled=lambda: False):

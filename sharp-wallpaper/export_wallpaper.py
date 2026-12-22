@@ -178,7 +178,7 @@ def wallpaper_title(photo, name=None, suffix=""):
     return title
 
 
-def export(photo, destination, mode, crop=None, quality="1080p", name=None, background=None, device="cpu"):
+def export(photo, destination, mode, crop=None, quality="1080p", name=None, device="cpu"):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
     title = wallpaper_title(photo, name)
@@ -203,14 +203,6 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None, back
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if built.returncode:
             raise RuntimeError(built.stderr.strip() or "网页壁纸打包失败。")
-        if background:
-            from background import add_background
-            from qt_model_worker import LAMA
-            local = RUNTIME / LAMA.local
-            model = Path(os.environ.get(LAMA.variable) or (local if local.is_file() else LAMA.cache))
-            progress.update(94, "正在分析前后景遮挡")
-            count, backend = add_background(project, model, background, progress)
-            report("BACKGROUND", f"{backend} · 补全 {count:,} 个背景点" if count else "未检测到需要补全的遮挡")
         config = project / "project.json"
         manifest = json.loads(config.read_text(encoding="utf-8"))
         manifest.update(title=title, preview="preview.jpg")
@@ -218,20 +210,14 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None, back
         properties = manifest["general"]["properties"]
         properties["displaymode"] = {
             "type": "combo", "text": "显示模式", "value": "parallax", "order": 0,
-            "options": [{"label": "视差动画", "value": "parallax"}, {"label": "静态原图", "value": "static"}],
+            "options": [{"label": "分层视差", "value": "parallax"}, {"label": "静态原图", "value": "static"}],
         }
         properties["detail"] = {"type": "slider", "text": "原图纹理", "value": 80, "min": 0, "max": 100}
         animated = "displaymode.value === 'parallax'"
-        properties["renderer"] = {
-            "type": "combo", "text": "播放方式", "value": "light", "order": 5, "condition": animated,
-            "options": [{"label": "轻量视差 · 省电", "value": "light"},
-                        {"label": "分层视差 · 三维遮挡", "value": "layers"}],
-        }
         properties["fps"] = {
             "type": "combo", "text": "帧率上限", "value": "30", "order": 6, "condition": animated,
             "options": [{"label": f"{fps} 帧/秒", "value": str(fps)} for fps in (15, 24, 30, 60)],
         }
-        properties["detail"]["condition"] = animated + " && renderer.value === 'layers'"
         page = project / "index.html"
         html = page.read_text("utf-8").replace('<!-- PHOTO_TEXTURE -->', '<script src="texture.js"></script>')
         page.write_text(html, "utf-8")
@@ -265,14 +251,13 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("folder", "zip"))
     parser.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     parser.add_argument("--name", help="作品名称，默认使用照片文件名（不含扩展名）")
-    parser.add_argument("--background", choices=("auto", "cpu", "dml"), help="补全遮挡背景并选择补全设备")
     parser.add_argument("--device", choices=("auto", "cpu", "dml"), default="auto", help="选择 SHARP 编码设备")
     parser.add_argument("--quality", choices=("720p", "1080p", "1440p", "4k", "original"), default="1080p")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     try:
         result = export(args.photo.resolve(), args.destination.resolve(), args.mode, args.crop, args.quality, args.name,
-                        args.background, args.device)
+                        args.device)
         report("RESULT", result)
     except Exception as exc:
         print(str(exc) or type(exc).__name__, file=sys.stderr)

@@ -195,14 +195,14 @@ test('持续移动时按时间限帧，不随显示器刷新率增加绘制量',
     }
 });
 
-test('播放方式与帧率独立设置，未知值保持原状', () => {
+test('帧率默认 30，支持 60 并忽略未知值', () => {
     const env = vm.createContext({window: {}, document: {querySelector: () => ({})}});
     vm.runInContext(source, env);
     const listener = env.window.wallpaperPropertyListener;
-    assert.ok(vm.runInContext('light && fps === 30', env));
-    listener.applyUserProperties({fps:{value:'15'}, renderer:{value:'layers'}});
-    listener.applyUserProperties({fps:{value:-1}, renderer:{value:'other'}});
-    assert.ok(vm.runInContext('!light && fps === 15', env));
+    assert.equal(vm.runInContext('fps', env), 30);
+    listener.applyUserProperties({fps:{value:'60'}});
+    listener.applyUserProperties({fps:{value:-1}});
+    assert.equal(vm.runInContext('fps', env), 60);
     listener.setPaused(true);
     assert.ok(vm.runInContext('paused', env));
 });

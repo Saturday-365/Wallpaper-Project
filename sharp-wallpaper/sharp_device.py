@@ -31,8 +31,10 @@ class PatchDevice:
             return
         try:
             import torch
-            if str(RUNTIME / "inpaint") not in sys.path:
-                sys.path.insert(0, str(RUNTIME / "inpaint"))
+            directml = RUNTIME / "directml"
+            library = str(directml if directml.is_dir() else RUNTIME / "inpaint")
+            if library not in sys.path:
+                sys.path.insert(0, library)
             import onnxruntime as ort
 
             if "DmlExecutionProvider" not in ort.get_available_providers():

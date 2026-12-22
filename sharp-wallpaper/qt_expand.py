@@ -156,11 +156,11 @@ class ExpandPage(QWidget):
         body.addWidget(hint)
         body.addSpacing(10)
         heading("补全与保存")
-        self.engine = choice("扩图模型", [("SDXL · NVIDIA 显卡", "cuda"), ("SDXL · CPU", "cpu"),
-                                           ("LaMa · 快速补边", "lama")])
+        self.engine = choice("扩图设备", [("NVIDIA 显卡", "cuda"), ("CPU", "cpu")])
         driver = Path(os.environ.get("WINDIR", "C:/Windows")) / "System32/nvcuda.dll"
         default = "cuda" if driver.is_file() else "cpu"
-        self.engine.setCurrentIndex(max(0, self.engine.findData(studio.settings.value("expandEngine", default))))
+        selected = self.engine.findData(studio.settings.value("expandEngine", default))
+        self.engine.setCurrentIndex(selected if selected >= 0 else self.engine.findData(default))
         self.hint = hint
         self.prompt = QLineEdit()
         self.prompt.setPlaceholderText("背景描述（可选，推荐英文）")
@@ -173,12 +173,7 @@ class ExpandPage(QWidget):
         self.seed.setAccessibleName("随机种子")
         self.seed.setMaxLength(10)
         body.addWidget(self.seed)
-        self.device = choice("计算设备", [("自动选择", "auto"), ("显卡 · DirectML", "dml"), ("CPU", "cpu")])
-        self.device.setCurrentIndex(max(0, self.device.findData(studio.settings.value("fillDevice", "auto"))))
-        self.device.currentIndexChanged.connect(
-            lambda: studio.settings.setValue("fillDevice", self.device.currentData()))
-        self.model = studio.models.lama
-        self.manage = QPushButton("管理 LaMa 模型")
+        self.manage = QPushButton("管理 SDXL 组件")
         self.manage.clicked.connect(self.show_model)
         body.addWidget(self.manage)
         body.addWidget(QLabel("PNG 保存位置"))
@@ -228,15 +223,8 @@ class ExpandPage(QWidget):
     def change_engine(self):
         mode = self.engine.currentData()
         self.studio.settings.setValue("expandEngine", mode)
-        lama = mode == "lama"
-        for widget in (self.device, self.device.caption):
-            widget.setVisible(lama)
-        for widget in (self.prompt, self.seed):
-            widget.setVisible(not lama)
         self.update_model_link()
-        if lama:
-            hint = "适合小范围补边。大范围扩图建议使用 SDXL。"
-        elif mode == "cuda":
+        if mode == "cuda":
             hint = "本机生成 · 推荐 12 GB 显存，需 NVIDIA 驱动。原图像素保留，蓝色区域由模型生成。"
         else:
             hint = "本机生成 · CPU 推理较慢，建议 32 GB 内存。原图像素保留。"
@@ -245,12 +233,8 @@ class ExpandPage(QWidget):
 
     def update_model_link(self):
         mode = self.engine.currentData()
-        self.manage.setText("管理 LaMa 模型" if mode == "lama" else "管理 SDXL 组件")
-        if mode != "lama":
-            self.manage.setToolTip("当前设备的组件已就绪" if self.studio.models.sdxl.ready(mode) else
-                                   "前往模型管理，检查或安装当前设备的组件")
-        else:
-            self.manage.setToolTip("")
+        self.manage.setToolTip("当前设备的组件已就绪" if self.studio.models.sdxl.ready(mode) else
+                               "前往模型管理，检查或安装当前设备的组件")
 
     @staticmethod
     def python():
@@ -271,15 +255,11 @@ class ExpandPage(QWidget):
         models = self.studio.models
         self.studio.tabs.setCurrentWidget(models)
         mode = self.engine.currentData()
-        if mode == "lama":
-            models.scroll.ensureWidgetVisible(self.model.recheck)
-            self.model.recheck.setFocus()
-        else:
-            panel = models.sdxl
-            if panel.operation in (None, "check"):
-                panel.device.setCurrentIndex(panel.device.findData(mode))
-            models.scroll.ensureWidgetVisible(panel.device)
-            panel.device.setFocus()
+        panel = models.sdxl
+        if panel.operation in (None, "check"):
+            panel.device.setCurrentIndex(panel.device.findData(mode))
+        models.scroll.ensureWidgetVisible(panel.device)
+        panel.device.setFocus()
 
     def busy(self):
         return self.process.state() != QProcess.ProcessState.NotRunning
@@ -358,10 +338,7 @@ class ExpandPage(QWidget):
 
     def generate_image(self):
         mode = self.engine.currentData()
-        if mode != "lama" and not installed(mode):
-            self.show_model()
-            return
-        if mode == "lama" and (not self.model.model or not self.model.model.is_file()):
+        if not installed(mode):
             self.show_model()
             return
         folder = Path(self.dest.text().strip())
@@ -371,6 +348,10 @@ class ExpandPage(QWidget):
         self.refresh()
         if not self.generate.isEnabled():
             return
+        seed = self.seed.text().strip()
+        if seed and (not seed.isdecimal() or int(seed) >= 2**31):
+            self.status.setText("种子请留空或输入 0 至 2147483647 的整数。")
+            return
         self.backend = ""
         self.progress.setValue(0)
         self.set_busy(True)
@@ -379,18 +360,9 @@ class ExpandPage(QWidget):
         args = ["-B", "-X", "utf8", "-u", str(APP_DIR / "outpaint.py"),
                 str(self.source), str(folder), "--ratio", *map(str, self.unit),
                 "--position", str(self.position.value()), "--minimum", str(self.minimum.currentData())]
-        if mode == "lama":
-            env.insert("SHARP_LAMA_MODEL", str(self.model.model))
-            args.extend(["--device", self.device.currentData()])
-        else:
-            seed = self.seed.text().strip()
-            if seed and (not seed.isdecimal() or int(seed) >= 2**31):
-                self.set_busy(False)
-                self.status.setText("种子请留空或输入 0 至 2147483647 的整数。")
-                return
-            args.extend(["--engine", "sdxl", "--device", mode, "--prompt=" + self.prompt.text()])
-            if seed:
-                args.extend(["--seed", seed])
+        args.extend(["--device", mode, "--prompt=" + self.prompt.text()])
+        if seed:
+            args.extend(["--seed", seed])
         self.process.setProcessEnvironment(env)
         self.process.start(str(self.python()), args)
 

@@ -68,7 +68,10 @@ def prepare_runtime(payload):
     (runtime / "licenses").mkdir()
     shutil.copyfile(license_file, runtime / "licenses/Node-LICENSE.txt")
     copy_tree(env / "Lib/site-packages", python / "Lib/site-packages", {Path("torch/include"), Path("pip")})
-    copy_tree(RUNTIME / "inpaint", runtime / "inpaint", {Path("onnx/test"), Path("onnx/backend/test"), Path("bin")})
+    # 旧的开发环境也可用于构建，DirectML 仍用于 SHARP 编码。
+    directml = RUNTIME / "directml"
+    source = directml if directml.is_dir() else RUNTIME / "inpaint"
+    copy_tree(source, runtime / "directml", {Path("onnx/test"), Path("onnx/backend/test"), Path("bin")})
     sharp = RUNTIME / "source/ml-sharp-main"
     target = runtime / "source/ml-sharp-main"
     copy_tree(sharp / "src", target / "src")

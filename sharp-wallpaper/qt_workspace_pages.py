@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from qt_model_worker import LAMA, sharp_model
+from export_wallpaper import RUNTIME, USER_DATA
+from qt_model_worker import sharp_model
 from qt_sdxl_models import SdxlPanel
 
 
@@ -35,10 +36,9 @@ def card(layout):
 class ModelPage(QWidget):
     status_changed = Signal(str)
 
-    def __init__(self, settings=None, *, fill=False):
+    def __init__(self, settings=None):
         super().__init__()
-        self.spec = LAMA if fill else sharp_model()
-        self.fill = fill
+        self.spec = sharp_model()
         self.model = None
         self.operation = None
         self.pausing = False
@@ -48,31 +48,26 @@ class ModelPage(QWidget):
         self.job.errorOccurred.connect(self.failed_to_start)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        if fill:
-            page = outer
-        else:
-            scroll = QScrollArea()
-            self.scroll = scroll
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.Shape.NoFrame)
-            outer.addWidget(scroll)
-            content = QWidget()
-            scroll.setObjectName("inspector")
-            scroll.setWidget(content)
-            scroll.viewport().setAutoFillBackground(False)
-            content.setAutoFillBackground(False)
-            page = QVBoxLayout(content)
-            page.setContentsMargins(22, 16, 22, 18)
-            heading = QLabel("模型管理")
-            heading.setObjectName("heading")
-            page.addWidget(heading)
+        scroll = QScrollArea()
+        self.scroll = scroll
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(scroll)
+        content = QWidget()
+        scroll.setObjectName("inspector")
+        scroll.setWidget(content)
+        scroll.viewport().setAutoFillBackground(False)
+        page = QVBoxLayout(content)
+        page.setContentsMargins(22, 16, 22, 18)
+        heading = QLabel("模型管理")
+        heading.setObjectName("heading")
+        page.addWidget(heading)
         page.setSpacing(16)
         layout = card(page)
-        title = QLabel("LaMa 画面补全" if fill else "SHARP 空间照片模型")
+        title = QLabel("SHARP 空间照片模型")
         title.setObjectName("section")
         layout.addWidget(title)
-        layout.addWidget(paragraph("智能扩图与遮挡背景补全共用这个约 93 MB 的模型，下载后可离线使用。" if fill else
-                                   "首次制作需要约 2.81 GB 的模型。已有模型会自动校验，准备好后即可离线制作。"))
+        layout.addWidget(paragraph("首次制作需要约 2.81 GB 的模型。已有模型会自动校验，准备好后即可离线制作。"))
         self.state = paragraph("正在检查本机模型…")
         layout.addWidget(self.state)
         self.progress = QProgressBar()
@@ -90,16 +85,61 @@ class ModelPage(QWidget):
         buttons.addWidget(self.recheck)
         buttons.addStretch()
         layout.addLayout(buttons)
-        if not fill:
-            notice = paragraph("SHARP 模型仅限非商业科学研究和学术开发，许可不包含产品开发。")
-            notice.setObjectName("muted")
-            page.addWidget(notice)
-            self.lama = ModelPage(fill=True)
-            page.addWidget(self.lama)
-            self.sdxl = SdxlPanel(settings)
-            card(page).addWidget(self.sdxl)
-            page.addStretch()
+        notice = paragraph("SHARP 模型仅限非商业科学研究和学术开发，许可不包含产品开发。")
+        notice.setObjectName("muted")
+        page.addWidget(notice)
+        self.sdxl = SdxlPanel(settings)
+        card(page).addWidget(self.sdxl)
+        cleanup = card(page)
+        title = QLabel("旧版模型清理")
+        title.setObjectName("section")
+        cleanup.addWidget(title)
+        cleanup.addWidget(paragraph("可以删除旧版下载的 LaMa 模型和未完成的下载文件。"))
+        self.cleanup_lama = QPushButton("删除旧版 LaMa 文件…")
+        self.cleanup_lama.clicked.connect(self.remove_legacy_lama)
+        cleanup.addWidget(self.cleanup_lama, alignment=Qt.AlignmentFlag.AlignLeft)
+        page.addStretch()
         self.start("check")
+
+    def remove_legacy_lama(self):
+        cache = USER_DATA / "models" / "inpainting_lama_2025jan.onnx"
+        locations = ((USER_DATA, cache), (USER_DATA, cache.with_suffix(".onnx.part")),
+                     (RUNTIME, RUNTIME / "lama.onnx"))
+        # 只处理旧版的固定文件名，跳过指向其他目录的链接。
+        def is_known_file(root, path):
+            return (not path.is_symlink() and path.resolve().is_relative_to(root.resolve())
+                    and path.is_file())
+
+        try:
+            files = [(root, path) for root, path in locations if is_known_file(root, path)]
+        except (OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, "旧版模型清理", f"无法检查旧版文件。\n{exc}")
+            return
+        if not files:
+            QMessageBox.information(self, "旧版模型清理", "常用位置中没有找到旧版 LaMa 文件。")
+            return
+        paths = "\n".join(str(path) for _, path in files)
+        answer = QMessageBox.question(
+            self, "删除旧版 LaMa 文件",
+            f"请先关闭旧版工作台。永久删除以下文件？\n\n{paths}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        failures = []
+        for root, path in files:
+            try:
+                if is_known_file(root, path):
+                    path.unlink(missing_ok=True)
+                elif path.exists():
+                    failures.append(str(path))
+            except (OSError, RuntimeError) as exc:
+                failures.append(f"{path}\n{exc}")
+        if failures:
+            QMessageBox.warning(self, "旧版模型清理", "以下文件未能删除。\n\n" + "\n\n".join(failures))
+        else:
+            QMessageBox.information(self, "旧版模型清理", "已清理旧版 LaMa 文件。")
 
     def start(self, operation):
         if self.job.state() != QProcess.ProcessState.NotRunning:
@@ -116,7 +156,7 @@ class ModelPage(QWidget):
         self.state.setText("正在连接模型服务器…" if downloading else "正在检查本机模型…")
         self.progress.setRange(0, 0)
         worker = Path(__file__).with_name("qt_model_worker.py")
-        self.job.start(sys.executable, ["-B", "-X", "utf8", "-u", str(worker), operation] + (["lama"] if self.fill else []))
+        self.job.start(sys.executable, ["-B", "-X", "utf8", "-u", str(worker), operation])
 
     def toggle_download(self):
         if self.operation == "download":
@@ -140,7 +180,7 @@ class ModelPage(QWidget):
                 self.state.setText(value)
             elif kind == "READY":
                 self.model = Path(value)
-                self.state.setText("模型已就绪，可以扩图和补全遮挡背景。" if self.fill else "模型已就绪，可切换到“制作壁纸”。")
+                self.state.setText("模型已就绪，可切换到“制作壁纸”。")
                 self.location.setText(f"正在使用　{value}")
                 self.progress.setRange(0, 100)
                 self.progress.setValue(100)
@@ -173,9 +213,7 @@ class ModelPage(QWidget):
         self.recheck.setEnabled(True)
 
     def shutdown(self):
-        if not self.fill:
-            self.lama.shutdown()
-            self.sdxl.shutdown()
+        self.sdxl.shutdown()
         if self.job.state() != QProcess.ProcessState.NotRunning:
             self.pausing = False
             self.job.kill()

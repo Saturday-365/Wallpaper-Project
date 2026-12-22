@@ -73,9 +73,10 @@ class ExportProgressTest(unittest.TestCase):
             self.assertEqual(archive.read(title + "/original.png"), b"full image")
             self.assertEqual(properties["detail"]["value"], 80)
             self.assertEqual(properties["detail"]["order"], 3)
-            self.assertEqual(properties["detail"]["condition"], smoothing["condition"] + " && renderer.value === 'layers'")
-            self.assertEqual(properties["renderer"]["value"], "light")
+            self.assertEqual(properties["detail"]["condition"], smoothing["condition"])
+            self.assertNotIn("renderer", properties)
             self.assertEqual(properties["fps"]["value"], "30")
+            self.assertEqual([o["value"] for o in properties["fps"]["options"]], ["15", "24", "30", "60"])
             framing = properties["framing"]
             self.assertEqual((framing["type"], framing["min"], framing["value"], framing["max"]),
                              ("slider", 0, 50, 100))

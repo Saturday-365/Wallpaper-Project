@@ -28,14 +28,6 @@ class Model:
     variable: str
 
 
-LAMA = Model(
-    "https://huggingface.co/opencv/inpainting_lama/resolve/"
-    "aee6d22f0a13e5e35af1c9a1c3afd62841fc6f3f/inpainting_lama_2025jan.onnx",
-    92591623, "7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2",
-    USER_DATA / "models" / "inpainting_lama_2025jan.onnx", "lama.onnx", "SHARP_LAMA_MODEL",
-)
-
-
 def sharp_model():
     return Model(URL, SIZE, DIGEST, CACHED, "sharp.pt", "SHARP_WALLPAPER_MODEL")
 
@@ -130,9 +122,7 @@ def check(model):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
-        model = LAMA if args[1:] == ["lama"] else sharp_model()
-        if len(args) == 2 and model is LAMA:
-            args.pop()
+        model = sharp_model()
         if args == ["check"]:
             check(model)
         elif args == ["download"]:

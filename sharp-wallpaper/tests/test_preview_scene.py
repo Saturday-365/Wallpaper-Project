@@ -15,9 +15,10 @@ from preview_scene import load_scene
 class PreviewTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        camera = dict(width=2560, height=1440, fx=2000, fy=2000, cx=1280, cy=720, nearDepth=1.)
+        self.camera = dict(width=2560, height=1440, fx=2000, fy=2000, cx=1280, cy=720, nearDepth=1.)
         self.points = bytes(range(40))
-        self.scene = 'loadSharpScene(' + json.dumps(camera) + ',40,[\n"' + base64.b64encode(self.points).decode() + '"\n]);\n'
+        self.scene = ('loadSharpScene(' + json.dumps(self.camera) + ',40,[\n"'
+                      + base64.b64encode(self.points).decode() + '"\n]);\n')
         (self.root / "scene.js").write_text(self.scene, encoding="ascii")
         (self.root / "project.json").write_text('{"title":"山谷","type":"web"}', encoding="utf-8")
 
@@ -56,6 +57,21 @@ class PreviewTest(unittest.TestCase):
         (self.root / "scene.js").write_text(self.scene.splitlines()[0], encoding="ascii")
         with self.assertRaises(ValueError):
             load_scene(self.root)
+
+    def test_old_lama_scene_uses_native_points_without_rewriting_project(self):
+        camera = dict(self.camera, backgroundPoints=1, floatingPoints=1)
+        marked = bytearray(self.points)
+        marked[15] |= 0x80
+        added = bytearray(self.points)
+        added[35] |= 0x80
+        data = base64.b64encode(marked + added + self.points).decode()
+        legacy = f'loadSharpScene({json.dumps(camera)},120,[\n"{data}"\n]);\n'
+        path = self.root / "scene.js"
+        path.write_text(legacy, encoding="ascii")
+        scene = load_scene(self.root)
+        self.assertEqual(scene.points, self.points * 2)
+        self.assertNotIn("backgroundPoints", scene.camera)
+        self.assertEqual(path.read_text("ascii"), legacy)
 
     def test_optional_original_in_folder_and_zip(self):
         self.assertEqual(load_scene(self.root).original, b"")

@@ -12,7 +12,6 @@ let refresh = () => {};
 let updateTexture = () => {};
 let sceneStatus = statusText.textContent;
 let still = false;
-let light = true;
 let fps = 30;
 let paused = false;
 
@@ -59,8 +58,6 @@ window.wallpaperPropertyListener = {
         refresh();
     },
     applyUserProperties(properties) {
-        const renderer = properties.renderer?.value;
-        const nextLight = renderer === 'light' ? true : renderer === 'layers' ? false : light;
         const rate = Number(properties.fps?.value);
         const nextFps = [15,24,30,60].includes(rate) ? rate : fps;
         const nextStill = properties.displaymode ? properties.displaymode.value === 'static' : still;
@@ -72,13 +69,12 @@ window.wallpaperPropertyListener = {
         const nextSmoothing = slider('smoothing', smoothing);
         const nextDetail = slider('detail', detail);
         const nextFraming = slider('framing', framing);
-        if (nextLight === light && nextFps === fps && nextStill === still && nextStrength === strength &&
+        if (nextFps === fps && nextStill === still && nextStrength === strength &&
             nextSmoothing === smoothing && nextDetail === detail && nextFraming === framing) return;
         if (nextFraming !== framing) {
             framing = nextFraming;
             original.style.objectPosition = `${framing*100}% ${framing*100}%`;
         }
-        light = nextLight;
         fps = nextFps;
         strength = nextStrength;
         smoothing = nextSmoothing;
@@ -287,7 +283,7 @@ function loadSharpScene(camera, byteLength, chunks) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         const uniforms = Object.fromEntries(['viewport','focal','principal','eye','sampleStep','smoothing','detail',
-            'nearDepth','depthPass','referenceDepth','frameOffset','photoLod','lightweight'].map(
+            'nearDepth','depthPass','referenceDepth','frameOffset','photoLod'].map(
             key => [key, gl.getUniformLocation(program, key)]));
         gl.uniform1i(uniforms.referenceDepth, 1);
         gl.uniform1f(uniforms.nearDepth, camera.nearDepth);
@@ -297,14 +293,13 @@ function loadSharpScene(camera, byteLength, chunks) {
         const reference = createReferenceDepth(gl, camera, maxPixels);
         const sampler = createPhotoSampler(gl, window.sharpTexture, () => refresh());
         updateTexture = () => {
-            const enabled = !still && (light || detail > 0) && reference.available();
+            const enabled = !still && detail > 0 && reference.available();
             sampler.setEnabled(enabled);
             if (!enabled) reference.release();
         };
         let mouseX = 0, mouseY = 0, eyeX = 0, eyeY = 0, frame = 0;
         const clock = frameClock();
-        function render(w, h, depthPass, weight, fast = false) {
-            gl.uniform1i(uniforms.lightweight, fast ? 1 : 0);
+        function render(w, h, depthPass, weight) {
             const scale = 1.04*Math.max(w/camera.width, h/camera.height);
             const sx = depthPass ? w/camera.width : scale;
             const sy = depthPass ? h/camera.height : scale;
@@ -318,18 +313,12 @@ function loadSharpScene(camera, byteLength, chunks) {
             gl.uniform2f(uniforms.sampleStep, sx*camera.width/768, sy*camera.height/768);
             gl.uniform1f(uniforms.smoothing, smoothing);
             gl.uniform1f(uniforms.detail, weight);
-            if (weight > 0 || fast) gl.uniform1f(uniforms.photoLod, sampler.lod(sx*camera.width, sy*camera.height));
+            if (weight > 0) gl.uniform1f(uniforms.photoLod, sampler.lod(sx*camera.width, sy*camera.height));
             gl.uniform2f(uniforms.focal, sx*camera.fx, sy*camera.fy);
             gl.uniform2f(uniforms.principal, w/2+sx*(camera.cx-camera.width/2), h/2+sy*(camera.cy-camera.height/2));
             gl.uniform2f(uniforms.eye, depthPass ? 0 : eyeX*camera.nearDepth*0.026,
                 depthPass ? 0 : eyeY*camera.nearDepth*0.018);
-            if (fast) {
-                gl.disable(gl.BLEND);
-                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-                gl.enable(gl.BLEND);
-            } else {
-                gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
-            }
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, byteLength/40);
         }
         const drawDepth = (w, h) => render(w, h, true, 0);
         function draw(now) {
@@ -352,9 +341,8 @@ function loadSharpScene(camera, byteLength, chunks) {
             }
             // 显卡无法分配深度图时回退到纯高斯，避免把遮挡物贴到背景。
             if (sampler.ready() && !reference.prepare(smoothing, drawDepth)) sampler.setEnabled(false);
-            const fast = light && sampler.ready();
-            blendTarget.begin(w, h, !fast && smoothing > 0);
-            render(w, h, false, sampler.ready() ? detail : 0, fast);
+            blendTarget.begin(w, h, smoothing > 0);
+            render(w, h, false, sampler.ready() ? detail : 0);
             blendTarget.present();
             if (eyeX !== targetX || eyeY !== targetY) refresh();
         }

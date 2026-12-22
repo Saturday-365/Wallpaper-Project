@@ -116,35 +116,27 @@
 
 ## 场景编码设备
 
-v1.9.1 的“场景编码”控制 SHARP 的分块图像编码。默认自动选择 DirectML 加速，其他阶段仍由 CPU 完成。如驱动、运行库或模型结构不兼容，会回到 CPU。可选“仅 CPU”以减少显存使用，或“显卡 + CPU”强制要求加速可用。命令行参数为 `--device auto`、`--device cpu` 和 `--device dml`。扩图和遮挡补全有单独的设备设置。
+v1.9.1 的“场景编码”控制 SHARP 的分块图像编码。默认自动选择 DirectML 加速，其他阶段仍由 CPU 完成。如驱动、运行库或模型结构不兼容，会回到 CPU。可选“仅 CPU”以减少显存使用，或“显卡 + CPU”强制要求加速可用。命令行参数为 `--device auto`、`--device cpu` 和 `--device dml`。SDXL 扩图有单独的设备设置。
 
-支持 DirectML 的 Windows 显卡可走同一条路径，无需下载 CUDA 版 PyTorch。三张测试照片在 Radeon Pro 5500M 上完成混合重建，单张用时约 81–83 秒，纯 CPU 约 112–122 秒。计时只包含重建和写出 PLY，不含背景补全与打包。两种设备的浮点结果有微小差异。不同驱动和显卡速度可能不同，NVIDIA 未实机验证。
+支持 DirectML 的 Windows 显卡可走同一条路径，无需下载 CUDA 版 PyTorch。三张测试照片在 Radeon Pro 5500M 上完成混合重建，单张用时约 81–83 秒，纯 CPU 约 112–122 秒。计时范围为重建和写出 PLY。两种设备的浮点结果有微小差异。不同驱动和显卡速度可能不同，NVIDIA 未实机验证。
 
-## 播放负载与轮廓
+## 分层视差与帧率
 
-从 v2.0.1 起，新导出的照片壁纸默认选用“轻量视差”。它根据缓存的中心深度图移动照片，在前景边缘连续取样，避免回中时高斯颜色和原片颜色切换。取景、画布像素上限和静态原图仍可用。此模式无法展示被遮挡的真实背景，移动幅度大时边缘可能拉伸。没有照片纹理或设备不支持深度图时会回退到高斯绘制。
+v2.1.3 新作品使用 SHARP 原生高斯点绘制视差，不再提供轻量视差和 LaMa 遮挡补全。在 Wallpaper Engine 的“显示模式”中可切换“分层视差”和“静态原图”。帧率上限可选 15、24、30 或 60 帧/秒，默认 30。鼠标停稳、静态展示或引擎暂停时停止动画。
 
-需要三维遮挡时，在 Wallpaper Engine 的“播放方式”中选“分层视差”。上文的“原图纹理”参数仅用于分层模式。分层模式会随每一帧重绘高斯点，负载更高。两个模式默认上限为 30 帧/秒，可选 15、24、30、60。鼠标停稳、静态展示或引擎暂停时停止动画。
+新版工作台可预览旧作品，预览时会跳过旧版写入的 LaMa 背景点。旧项目自带播放器。从原片重新导出到新目录，就能在 Wallpaper Engine 中使用新版播放器。
 
-旧项目自带旧版播放器。可先在新版工作台切换预览比较，再从原片重新导出，导出到新文件夹即可保留原作品。
+## 清理旧版 LaMa 模型
 
-## 遮挡背景与分层视差
-
-从 v1.9.0 起，制作页的“遮挡背景”默认设为“自动”。已校验 LaMa 时会在导出时补全被前景挡住的部分，没有模型时仍可生成普通 SHARP 壁纸。选“开启”会要求先准备补全模型，选“关闭”可用于对照。设备与智能扩图页的 LaMa 模式共用。预览页显示补全点数。未找到可靠遮挡时不添加背景层。
-
-工作台从高斯投影估计深度，在至多三组前后景交界处推测后方的图像。新增点沿较远的表面移动。渲染时用原视角深度判断哪些部分刚露出，回中时隐藏新增层。关闭原图纹理时也停用补全层。静态照片保持不变。补全只在制作时推理，播放时无需模型。每个新增点约 40 字节，写入作品时另有 Base64 开销。
-
-单张照片无法确定遮挡物背后的真实内容。细发丝、密集栏杆、透明物体及大幅侧移仍可能出现少量颗粒或断线。旧作品要重新导出才能获得补全层。命令行导出加 `--background auto`、`--background cpu` 或 `--background dml` 启用该功能。
+在“模型管理 → 旧版模型清理”点击“删除旧版 LaMa 文件…”。软件会列出在 `%LOCALAPPDATA%\\SharpWallpaper\\models` 找到的 LaMa 权重和断点文件，以及当前运行库中手动放置的 `lama.onnx`。确认后会永久删除列出的文件。另存到其他目录的模型文件可从原保存位置手动清理。
 
 ## 智能扩图
 
-从 v2.1.0 起，竖图扩宽建议先试 SDXL。小范围补边可选择 LaMa。两种模型独立，原片和提示词都在本机处理。
-
 ### SDXL 生成式扩图
 
-1. 在 v2.1.2 的“模型管理 → SDXL 生成式扩图”中选择 CPU 或 NVIDIA 显卡，点击“下载缺失组件”。也可从“智能扩图”点“管理 SDXL 组件”直达。使用 v2.1.1 时，在“智能扩图”直接点“下载 SDXL 组件”。下载内容为 [SDXL Inpainting 0.1](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1) 及推理库，保存在 `%LOCALAPPDATA%\SharpWallpaper\sdxl\v1`。
+1. 在“模型管理 → SDXL 生成式扩图”中选择 CPU 或 NVIDIA 显卡，点击“下载缺失组件”。也可从“智能扩图”点“管理 SDXL 组件”直达。下载内容为 [SDXL Inpainting 0.1](https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1) 及推理库，保存在 `%LOCALAPPDATA%\SharpWallpaper\sdxl\v1`。
 2. NVIDIA 模式完整下载约 10.5 GB，建议预留 22 GB 空间，使用支持 CUDA 12.8 的 NVIDIA 驱动。针对 12 GB 显存使用半精度、模型分阶段加载和分块解码，尚未在 4070 Super 实机测量峰值。CPU 模式约下载 7 GB，建议 32 GB 内存，单张可能需要二十分钟以上。两种模式共享模型，生成时不会自动切换设备。
-3. 导入照片，选比例、长边下限和原片位置。建议用简短英文描述环境和光线，例如 `warm light from the left, a blurred bookshelf in the background`。随机种子留空可换一种结果，输入上次完成提示中的种子可在相同环境下复试。
+3. 在“智能扩图”拖入 JPG 或 PNG，或点击“使用制作页原图”。选预设或自定义比例、长边下限和原片位置。蓝色区域为待补区域。建议用简短英文描述环境和光线，例如 `warm light from the left, a blurred bookshelf in the background`。随机种子留空可换一种结果，输入上次完成提示中的种子可在相同环境下复试。
 4. 点击“扩图并保存 PNG”。以约百万像素的工作画布同时生成各边内容，放大后仅在原片外校正接缝，最后将转正后的原片按原像素贴回。4K 是输出画布尺寸。新增区域细节受生成分辨率限制，人物肢体、直线或接缝可能不自然。结果不满意时可更换种子或描述，输出自动编号，不覆盖原文件。
 
 v2.1.1 在原片外最多 48 像素的范围内平滑衔接原片纹理，减轻墙面、招牌等区域的亮线。原片内部保持逐像素一致。若直线在原片边界处截断，扩展部分仍可能出现局部折角。
@@ -155,19 +147,7 @@ v2.1.2 的 SDXL 管理区提供以下选项。
 - **仅导入本机文件**会先校验 SHA-256，再将匹配的文件导入工作台。可先导入能找到的部分，之后再下载余下组件。工作台会保留你选定目录里的文件。系统 Python 环境中已安装的包继续由原环境管理。
 - **下载源设置**可分别填写模型、共用库及 NVIDIA 运行库的 HTTPS 镜像地址。前两类镜像需保留官方路径，NVIDIA 地址需指向 CUDA 12.8 wheel 的目录。镜像需支持大文件的 HTTP Range 请求。留空使用官方地址，下载完成后会校验每个文件的 SHA-256，大文件支持暂停后继续。
 
-顶部状态统计 SHARP、LaMa 和 SDXL。SDXL 的 CPU 组件齐备即可计为一项就绪，悬停可确认 NVIDIA 是否也已就绪。制作壁纸时，遮挡补全使用 LaMa。
-
-### LaMa 快速补边
-
-在“模型管理”单独下载 [LaMa 补全模型](https://huggingface.co/opencv/inpainting_lama)（约 93 MB，Apache 2.0）。只做扩图无需 SHARP 权重。可通过 `SHARP_LAMA_MODEL` 指定已有模型文件，也可放在运行库下命名为 `lama.onnx`。模型会按固定版本校验 SHA-256，照片只在本机处理。
-
-1. 在“智能扩图”拖入 JPG 或 PNG，也可以选择“使用制作页原图”，此时忽略裁切选区。
-2. 选择 16:9 等预设或填写自定义宽高比。默认向上补到能容纳整张原片的最小整数画布。可将长边下限设为 2560 或 3840，选 16:9 时分别至少为 2560 × 1440 或 3840 × 2160。拖动滑块调整主要扩展方向上的位置。
-3. 蓝色区域为待补区域。点击“扩图并保存 PNG”，完成后可对比原图位置或直接送到制作页。输出重名时自动编号。制作视差壁纸仍需设置“像素上限”，若要保留全部画布像素，选“原图像素”。
-
-原片按 EXIF 转正，保留解码后的 8 位 RGB 或 RGBA 像素。LaMa 模式下，新增区域由 512 × 512 的模型逐段推测，适合天空、墙面或虚化背景。大范围扩图可能出现接缝、重复物体或较软的纹理。画布上限为 8900 万像素。小于 4 像素的补边直接延续边缘颜色。
-
-自动模式优先用 DirectML，失败后切换 CPU。可手动指定 CPU 或 DirectML，指定显卡时遇错会提示。适用于支持 DirectX 12 的 AMD 和 NVIDIA 显卡，本机已实测 Radeon Pro 5500M 与 CPU。完成提示显示实际后端。此设置控制 LaMa。
+顶部状态统计 SHARP 和 SDXL。SDXL 的 CPU 组件齐备即可计为一项就绪，悬停可确认 NVIDIA 是否也已就绪。
 
 ## 从源码构建（Windows x64）
 
@@ -181,8 +161,7 @@ $runtime = "output/sharp-runtime"
 py -3.12 -m venv "$runtime/venv"
 git clone --depth 1 https://github.com/apple/ml-sharp.git "$runtime/source/ml-sharp-main"
 & "$runtime/venv/Scripts/python.exe" -m pip install "$runtime/source/ml-sharp-main"
-& "$runtime/venv/Scripts/python.exe" -m pip install scipy
-& "$runtime/venv/Scripts/python.exe" -m pip install --no-deps --target "$runtime/inpaint" onnxruntime-directml==1.23.0 onnx==1.17.0 protobuf==5.29.5
+& "$runtime/venv/Scripts/python.exe" -m pip install --no-deps --target "$runtime/directml" onnxruntime-directml==1.23.0 onnx==1.17.0 protobuf==5.29.5
 .\sharp-wallpaper\start-qt.cmd
 ```
 

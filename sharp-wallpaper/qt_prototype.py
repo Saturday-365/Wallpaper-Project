@@ -72,6 +72,7 @@ class Studio(QMainWindow):
         available = self.screen().availableGeometry()
         self.resize(min(1160, available.width() - 32), min(780, available.height() - 64))
         self.photo = self.result = None
+        self.encoder_status = ""
         self.settings = QSettings(str(USER_DATA / "settings.ini"), QSettings.Format.IniFormat)
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self.read_output)
@@ -107,8 +108,7 @@ class Studio(QMainWindow):
         self.model_status = QPushButton("正在检查模型…")
         self.model_status.setObjectName("badge")
         self.model_status.clicked.connect(lambda: self.tabs.setCurrentWidget(self.models))
-        for page in (self.models, self.models.lama):
-            page.status_changed.connect(self.refresh_models)
+        self.models.status_changed.connect(self.refresh_models)
         self.models.sdxl.status_changed.connect(self.refresh_models)
         self.refresh_models()
         badge = QWidget()
@@ -227,17 +227,6 @@ class Studio(QMainWindow):
         self.encoder.setToolTip("自动模式优先通过 DirectML 加速 SHARP 分块编码，其他步骤使用 CPU。")
         encoder_row.addWidget(self.encoder, 1)
         controls.addLayout(encoder_row)
-        layer_row = QHBoxLayout()
-        layer_row.addWidget(QLabel("遮挡背景"))
-        self.layers = ChoiceBox()
-        self.layers.setAccessibleName("遮挡背景")
-        self.layers.addItem("自动 · 有模型时补全", "auto")
-        self.layers.addItem("开启 · 分层补全", "on")
-        self.layers.addItem("关闭", "off")
-        self.layers.setCurrentIndex(max(0, self.layers.findData(self.settings.value("background", "auto"))))
-        self.layers.setToolTip("通过 LaMa 补全侧移时露出的背景。计算设备与智能扩图的 LaMa 模式共用。")
-        layer_row.addWidget(self.layers, 1)
-        controls.addLayout(layer_row)
         format_row = QHBoxLayout()
         format_row.addWidget(QLabel("导出格式"))
         self.mode = ChoiceBox()
@@ -316,21 +305,19 @@ class Studio(QMainWindow):
                 self.tabs.setTabIcon(index, QIcon() if compact else icon)
 
     def refresh_models(self):
-        pages = (self.models, self.models.lama)
-        sdxl = self.models.sdxl
-        ready = sum(bool(page.model) for page in pages) + int(sdxl.ready("cpu"))
-        operations = {page.operation for page in (*pages, sdxl)} - {None}
-        label = "正在检查" if operations else "模型就绪" if ready == 3 else "模型可用" if ready else "待下载"
+        models = self.models
+        sdxl = models.sdxl
+        ready = int(bool(models.model)) + int(sdxl.ready("cpu"))
+        operations = {models.operation, sdxl.operation} - {None}
+        label = "正在检查" if operations else "模型就绪" if ready == 2 else "模型可用" if ready else "待下载"
         if "download" in operations:
             label = "下载中"
         elif "offline" in operations:
             label = "导入中"
-        self.model_status.setText(f"{label}  {ready}/3")
-        self.model_status.setIcon(symbol("dot", "#13a078" if ready == 3 else "#2278da" if operations else "#ce7b0d"))
-        lines = []
-        for name, page in zip(("SHARP · 空间重建", "LaMa · 扩图和遮挡补全"), pages):
-            state = {"check": "检查中", "download": "下载中"}.get(page.operation)
-            lines.append(f"{name}　{state or ('已就绪' if page.model else '未就绪')}")
+        self.model_status.setText(f"{label}  {ready}/2")
+        self.model_status.setIcon(symbol("dot", "#13a078" if ready == 2 else "#2278da" if operations else "#ce7b0d"))
+        state = {"check": "检查中", "download": "下载中"}.get(models.operation)
+        lines = [f"SHARP · 空间重建　{state or ('已就绪' if models.model else '未就绪')}"]
         sdxl_state = {"check": "检查中", "download": "下载中", "offline": "导入中"}.get(sdxl.operation)
         if sdxl_state is None:
             sdxl_state = ("CPU 和 NVIDIA 已就绪" if sdxl.ready("cuda") else
@@ -449,20 +436,7 @@ class Studio(QMainWindow):
             args.extend(["--crop", *map(str, self.view.crop_pixels())])
         env = QProcessEnvironment.systemEnvironment()
         env.insert("SHARP_WALLPAPER_MODEL", str(model))
-        self.background_status = ""
         self.encoder_status = ""
-        fill = self.models.lama.model
-        if self.layers.currentData() != "off":
-            if fill and fill.is_file():
-                env.insert("SHARP_LAMA_MODEL", str(fill))
-                args.extend(["--background", self.expand.device.currentData()])
-            elif self.layers.currentData() == "on":
-                self.expand.show_model()
-                if fill:
-                    self.models.lama.start("check")
-                return
-            else:
-                self.background_status = "未使用补全模型"
         self.process.setProcessEnvironment(env)
         self.errors = bytearray()
         self.result = None
@@ -486,8 +460,6 @@ class Studio(QMainWindow):
                     self.status.setText(message)
             elif kind == "RESULT":
                 self.result = Path(value)
-            elif kind == "BACKGROUND":
-                self.background_status = value
             elif kind == "ENCODER":
                 self.encoder_status = f"编码 {value}"
 
@@ -505,13 +477,12 @@ class Studio(QMainWindow):
         self.read_errors()
         self.set_busy(False)
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
-            note = "　".join(filter(None, (getattr(self, "encoder_status", ""), getattr(self, "background_status", ""))))
+            note = self.encoder_status
             self.status.setText(f"100%　已导出　{self.result}" + (f"　{note}" if note else ""))
             self.guide.set_export(self.result)
             self.preview.set_latest(self.result)
             self.settings.setValue("destination", self.destination.text().strip())
             self.settings.setValue("quality", self.quality.currentData())
-            self.settings.setValue("background", self.layers.currentData())
             self.settings.setValue("encoder", self.encoder.currentData())
             self.settings.setValue("format", self.mode.currentData())
             self.settings.setValue("lastExport", str(self.result))

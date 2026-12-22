@@ -9,11 +9,12 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QMimeData, QProcess, QSize, Qt, QUrl
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qt_prototype as studio
+import qt_workspace_pages as pages
 from qt_sdxl_models import SdxlPanel
 from sdxl_setup import FILES
 
@@ -62,7 +63,6 @@ class StudioTest(unittest.TestCase):
         page = window.expand
         window.tabs.setCurrentWidget(page)
         self.app.processEvents()
-        page.engine.setCurrentIndex(page.engine.findData("lama"))
         page.use_current.click()
         self.assertEqual(page.canvas.size_px, (800, 1000))
         page.minimum.setCurrentIndex(1)
@@ -74,30 +74,52 @@ class StudioTest(unittest.TestCase):
         self.assertFalse(page.generate.isEnabled())
         page.custom.setText("21：9")
         self.assertTrue(page.generate.isEnabled())
-        page.generate.click()
+        with patch("qt_expand.installed", return_value=False):
+            page.generate.click()
         self.assertIs(window.tabs.currentWidget(), window.models)
-        self.assertIsNone(window.models.lama.model)
         self.assertEqual(window.view.crop_pixels()[2:], (800, 800))
 
     def test_model_status_opens_management(self):
         window = self.window
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "待下载  0/3")
+        self.assertEqual(window.model_status.text(), "待下载  0/2")
         window.model_status.click()
         self.assertIs(window.tabs.currentWidget(), window.models)
         window.models.model = self.temp / "test.pt"
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "模型可用  1/3")
-        self.assertIn("LaMa · 扩图和遮挡补全　未就绪", window.model_status.toolTip())
-        window.models.lama.model = self.temp / "lama.onnx"
-        window.models.lama.idle()
-        self.assertEqual(window.model_status.text(), "模型可用  2/3")
+        self.assertEqual(window.model_status.text(), "模型可用  1/2")
+        self.assertIn("SDXL · 生成式扩图　未就绪", window.model_status.toolTip())
         panel = window.models.sdxl
         panel.inventory = {key: dict(ready=len(FILES[key]), local=0, partial=0, missing=0, remaining=0)
                            for key in ("model", "lib")}
         panel.update_controls()
-        self.assertEqual(window.model_status.text(), "模型就绪  3/3")
+        self.assertEqual(window.model_status.text(), "模型就绪  2/2")
         self.assertIn("SDXL · 生成式扩图　CPU 已就绪", window.model_status.toolTip())
+
+    def test_legacy_cleanup_requires_confirmation_and_keeps_other_files(self):
+        data = self.temp / "appdata"
+        runtime = self.temp / "runtime"
+        weights = data / "models"
+        weights.mkdir(parents=True)
+        runtime.mkdir()
+        legacy = [weights / "inpainting_lama_2025jan.onnx",
+                  weights / "inpainting_lama_2025jan.onnx.part", runtime / "lama.onnx"]
+        keep = [weights / "sharp.pt", runtime / "custom.onnx", self.temp / "lama.onnx"]
+        for file in legacy + keep:
+            file.write_bytes(b"test")
+        button = self.window.models.cleanup_lama
+        with (patch.object(pages, "USER_DATA", data), patch.object(pages, "RUNTIME", runtime),
+              patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as confirm,
+              patch.object(QMessageBox, "information") as done):
+            button.click()
+            self.assertTrue(all(path.is_file() for path in legacy + keep))
+            self.assertTrue(all(str(path) in confirm.call_args.args[2] for path in legacy))
+            done.assert_not_called()
+            confirm.return_value = QMessageBox.StandardButton.Yes
+            button.click()
+            self.assertFalse(any(path.exists() for path in legacy))
+            self.assertTrue(all(path.is_file() for path in keep))
+            done.assert_called_once()
 
     def test_sdxl_shortcut_leads_to_matching_model_controls(self):
         window = self.window
@@ -212,7 +234,7 @@ class StudioTest(unittest.TestCase):
             self.assertIs(window.tabs.currentWidget(), window.preview)
             load.assert_called_once_with(window.result)
 
-    def test_local_generation_does_not_require_lama(self):
+    def test_local_generation_uses_selected_sdxl_device(self):
         window = self.window
         page = window.expand
         window.tabs.setCurrentWidget(page)
@@ -223,7 +245,6 @@ class StudioTest(unittest.TestCase):
         page.dest.setText(str(self.temp))
         page.prompt.setText("-window, soft light")
         self.assertTrue(page.prompt.isVisible())
-        self.assertFalse(page.device.isVisible())
         with patch("qt_expand.installed", return_value=True), patch.object(page.process, "start") as start:
             page.seed.setText("-1")
             page.generate.click()
@@ -231,7 +252,7 @@ class StudioTest(unittest.TestCase):
             page.seed.setText("42")
             page.generate.click()
             args = start.call_args.args[1]
-            self.assertEqual(args[-7:], ["--engine", "sdxl", "--device", "cuda", "--prompt=-window, soft light",
+            self.assertEqual(args[-5:], ["--device", "cuda", "--prompt=-window, soft light",
                                          "--seed", "42"])
             self.assertTrue(page.cancel.isEnabled())
             self.assertFalse(page.engine.isEnabled())
