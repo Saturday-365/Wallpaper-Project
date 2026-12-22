@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -74,7 +74,8 @@ def add_qt(payload):
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
     for name in ("qt_prototype.py", "qt_design.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "inpaint.py",
-                 "background.py", "sharp_device.py", "sdxl_setup.py", "sdxl_expand.py", "sdxl_files.json"):
+                 "background.py", "sharp_device.py", "qt_sdxl_models.py", "sdxl_setup.py", "sdxl_expand.py",
+                 "sdxl_files.json"):
         shutil.copyfile(APP / name, payload / name)
 
 
@@ -123,7 +124,7 @@ def build(version):
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
             "SHARP 用于空间重建，LaMa 用于小范围补边和遮挡补全。可在制作页点“扩展原图”，在预览页拖入项目文件夹或 ZIP。\n"
-            "大范围扩图可在智能扩图页单独下载 SDXL。NVIDIA 模式约 10.5 GB，CPU 模式约 7 GB。建议填写英文背景描述。\n"
+            "大范围扩图可在模型管理页检查、导入或下载 SDXL。NVIDIA 模式首次下载约 10.5 GB，CPU 模式约 7 GB。\n"
             "默认轻量视差，30 帧上限。分层视差下可调节“颗粒抑制”和“原图纹理”，新作品默认 60% 和 80%。两项设为 0 可对照旧版效果。工作台的调整只影响本次预览。\n"
             "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"

@@ -90,7 +90,7 @@ class Studio(QMainWindow):
         self.tabs.addTab(root, "制作壁纸")
         self.preview = PreviewPage()
         self.tabs.addTab(self.preview, "壁纸预览")
-        self.models = ModelPage()
+        self.models = ModelPage(self.settings)
         self.guide = GuidePage()
         self.tabs.addTab(self.models, "模型管理")
         self.tabs.addTab(self.guide, "导入指南")
@@ -109,6 +109,7 @@ class Studio(QMainWindow):
         self.model_status.clicked.connect(lambda: self.tabs.setCurrentWidget(self.models))
         for page in (self.models, self.models.lama):
             page.status_changed.connect(self.refresh_models)
+        self.models.sdxl.status_changed.connect(self.refresh_models)
         self.refresh_models()
         badge = QWidget()
         badge_layout = QHBoxLayout(badge)
@@ -316,17 +317,25 @@ class Studio(QMainWindow):
 
     def refresh_models(self):
         pages = (self.models, self.models.lama)
-        ready = sum(bool(page.model) for page in pages)
-        busy = any(page.operation for page in pages)
-        label = "正在检查" if busy else "模型就绪" if ready == 2 else "模型可用" if ready else "待下载"
-        if any(page.operation == "download" for page in pages):
+        sdxl = self.models.sdxl
+        ready = sum(bool(page.model) for page in pages) + int(sdxl.ready("cpu"))
+        operations = {page.operation for page in (*pages, sdxl)} - {None}
+        label = "正在检查" if operations else "模型就绪" if ready == 3 else "模型可用" if ready else "待下载"
+        if "download" in operations:
             label = "下载中"
-        self.model_status.setText(f"{label}  {ready}/2")
-        self.model_status.setIcon(symbol("dot", "#13a078" if ready == 2 else "#2278da" if busy else "#ce7b0d"))
+        elif "offline" in operations:
+            label = "导入中"
+        self.model_status.setText(f"{label}  {ready}/3")
+        self.model_status.setIcon(symbol("dot", "#13a078" if ready == 3 else "#2278da" if operations else "#ce7b0d"))
         lines = []
         for name, page in zip(("SHARP · 空间重建", "LaMa · 扩图和遮挡补全"), pages):
             state = {"check": "检查中", "download": "下载中"}.get(page.operation)
             lines.append(f"{name}　{state or ('已就绪' if page.model else '未就绪')}")
+        sdxl_state = {"check": "检查中", "download": "下载中", "offline": "导入中"}.get(sdxl.operation)
+        if sdxl_state is None:
+            sdxl_state = ("CPU 和 NVIDIA 已就绪" if sdxl.ready("cuda") else
+                          "CPU 已就绪" if sdxl.ready("cpu") else "未就绪")
+        lines.append(f"SDXL · 生成式扩图　{sdxl_state}")
         self.model_status.setToolTip("\n".join(lines))
         self.model_status.setAccessibleDescription("，".join(lines))
 
@@ -518,8 +527,7 @@ class Studio(QMainWindow):
     def closeEvent(self, event):
         if self.expand.busy():
             self.tabs.setCurrentWidget(self.expand)
-            self.expand.status.setText("请先暂停下载再关闭窗口。" if self.expand.installing else
-                                       "正在扩图，请等待保存或取消后再关闭窗口。")
+            self.expand.status.setText("正在扩图，请等待保存或取消后再关闭窗口。")
             event.ignore()
         elif self.process.state() != QProcess.ProcessState.NotRunning:
             self.status.setText("正在生成，请在导出完成后关闭窗口。")

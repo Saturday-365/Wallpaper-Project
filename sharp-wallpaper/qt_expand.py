@@ -75,7 +75,7 @@ class ExpandPage(QWidget):
         super().__init__()
         self.studio, self.loader = studio, loader
         self.source = self.output = None
-        self.installing = self.stopping = False
+        self.stopping = False
         self.process = QProcess(self)
         self.process.readyReadStandardOutput.connect(self.read_lines)
         self.process.finished.connect(self.finished)
@@ -179,7 +179,7 @@ class ExpandPage(QWidget):
             lambda: studio.settings.setValue("fillDevice", self.device.currentData()))
         self.model = studio.models.lama
         self.manage = QPushButton("管理 LaMa 模型")
-        self.manage.clicked.connect(self.manage_model)
+        self.manage.clicked.connect(self.show_model)
         body.addWidget(self.manage)
         body.addWidget(QLabel("PNG 保存位置"))
         row = QHBoxLayout()
@@ -222,6 +222,7 @@ class ExpandPage(QWidget):
                        self.minimum.currentIndexChanged):
             signal.connect(self.refresh)
         self.engine.currentIndexChanged.connect(self.change_engine)
+        self.studio.models.sdxl.status_changed.connect(self.update_model_link)
         self.change_engine()
 
     def change_engine(self):
@@ -232,8 +233,7 @@ class ExpandPage(QWidget):
             widget.setVisible(lama)
         for widget in (self.prompt, self.seed):
             widget.setVisible(not lama)
-        self.manage.setVisible(lama or not installed(mode))
-        self.manage.setText("管理 LaMa 模型" if lama else "下载 SDXL 组件…")
+        self.update_model_link()
         if lama:
             hint = "适合小范围补边。大范围扩图建议使用 SDXL。"
         elif mode == "cuda":
@@ -243,22 +243,14 @@ class ExpandPage(QWidget):
         self.hint.setText(hint)
         self.refresh()
 
-    def manage_model(self):
-        if self.engine.currentData() == "lama":
-            self.show_model()
-            return
+    def update_model_link(self):
         mode = self.engine.currentData()
-        size = "10.5 GB（含 CUDA 12.8，建议预留 22 GB）" if mode == "cuda" else "7 GB（建议预留 10 GB）"
-        if QMessageBox.question(self, "下载本地扩图组件",
-                                f"首次完整下载约 {size}。从 Hugging Face、PyPI 和 PyTorch 获取，"
-                                "已安装的组件会复用。照片不会上传。继续下载？") != QMessageBox.StandardButton.Yes:
-            return
-        self.installing = True
-        self.set_busy(True)
-        self.progress.setValue(0)
-        self.status.setText("正在准备下载本地扩图组件…")
-        self.process.setProcessEnvironment(QProcessEnvironment.systemEnvironment())
-        self.process.start(str(self.python()), ["-B", "-X", "utf8", "-u", str(APP_DIR / "sdxl_setup.py"), mode])
+        self.manage.setText("管理 LaMa 模型" if mode == "lama" else "管理 SDXL 组件")
+        if mode != "lama":
+            self.manage.setToolTip("当前设备的组件已就绪" if self.studio.models.sdxl.ready(mode) else
+                                   "前往模型管理，检查或安装当前设备的组件")
+        else:
+            self.manage.setToolTip("")
 
     @staticmethod
     def python():
@@ -276,8 +268,18 @@ class ExpandPage(QWidget):
         super().showEvent(event)
 
     def show_model(self):
-        self.studio.tabs.setCurrentWidget(self.studio.models)
-        self.model.recheck.setFocus()
+        models = self.studio.models
+        self.studio.tabs.setCurrentWidget(models)
+        mode = self.engine.currentData()
+        if mode == "lama":
+            models.scroll.ensureWidgetVisible(self.model.recheck)
+            self.model.recheck.setFocus()
+        else:
+            panel = models.sdxl
+            if panel.operation in (None, "check"):
+                panel.device.setCurrentIndex(panel.device.findData(mode))
+            models.scroll.ensureWidgetVisible(panel.device)
+            panel.device.setFocus()
 
     def busy(self):
         return self.process.state() != QProcess.ProcessState.NotRunning
@@ -347,7 +349,7 @@ class ExpandPage(QWidget):
     def set_busy(self, busy):
         self.generate.setVisible(not busy)
         self.cancel.setVisible(busy)
-        self.cancel.setText("暂停下载" if self.installing else "取消扩图")
+        self.cancel.setText("取消扩图")
         for widget in (self.canvas, self.choose, self.panel.controls.parentWidget(),
                        self.apply_result, self.compare):
             widget.setEnabled(not busy)
@@ -357,7 +359,7 @@ class ExpandPage(QWidget):
     def generate_image(self):
         mode = self.engine.currentData()
         if mode != "lama" and not installed(mode):
-            self.manage_model()
+            self.show_model()
             return
         if mode == "lama" and (not self.model.model or not self.model.model.is_file()):
             self.show_model()
@@ -410,25 +412,15 @@ class ExpandPage(QWidget):
     def failed(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self.set_busy(False)
-            self.installing = False
             self.status.setText("无法启动补图运行库，请检查安装目录。")
 
     def finished(self, code, exit_status):
         self.read_lines()
         self.set_busy(False)
         errors = bytes(self.process.readAllStandardError()).decode("utf8", "replace").strip()
-        installing, self.installing = self.installing, False
         if self.stopping:
             self.stopping = False
-            self.status.setText("已暂停，可继续下载。" if installing else "已取消扩图。")
-            return
-        if installing:
-            if code or not installed(self.engine.currentData()):
-                self.status.setText("安装未完成，可继续下载。")
-                QMessageBox.warning(self, "组件安装失败", errors[-1000:])
-            else:
-                self.change_engine()
-                self.status.setText("本地组件已就绪。点击“扩图并保存 PNG”开始生成。")
+            self.status.setText("已取消扩图。")
             return
         if code or exit_status != QProcess.ExitStatus.NormalExit or not self.output or not self.output.exists():
             self.status.setText("扩图失败，可重新选择设备后再试。")

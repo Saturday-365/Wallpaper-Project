@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from qt_model_worker import LAMA, sharp_model
+from qt_sdxl_models import SdxlPanel
 
 
 def paragraph(text):
@@ -34,7 +35,7 @@ def card(layout):
 class ModelPage(QWidget):
     status_changed = Signal(str)
 
-    def __init__(self, *, fill=False):
+    def __init__(self, settings=None, *, fill=False):
         super().__init__()
         self.spec = LAMA if fill else sharp_model()
         self.fill = fill
@@ -51,6 +52,7 @@ class ModelPage(QWidget):
             page = outer
         else:
             scroll = QScrollArea()
+            self.scroll = scroll
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             outer.addWidget(scroll)
@@ -94,6 +96,8 @@ class ModelPage(QWidget):
             page.addWidget(notice)
             self.lama = ModelPage(fill=True)
             page.addWidget(self.lama)
+            self.sdxl = SdxlPanel(settings)
+            card(page).addWidget(self.sdxl)
             page.addStretch()
         self.start("check")
 
@@ -171,6 +175,7 @@ class ModelPage(QWidget):
     def shutdown(self):
         if not self.fill:
             self.lama.shutdown()
+            self.sdxl.shutdown()
         if self.job.state() != QProcess.ProcessState.NotRunning:
             self.pausing = False
             self.job.kill()

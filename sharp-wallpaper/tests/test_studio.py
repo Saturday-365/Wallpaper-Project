@@ -14,6 +14,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qt_prototype as studio
+from qt_sdxl_models import SdxlPanel
+from sdxl_setup import FILES
 
 
 class StudioTest(unittest.TestCase):
@@ -23,7 +25,8 @@ class StudioTest(unittest.TestCase):
 
     def setUp(self):
         self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        with patch.object(studio, "USER_DATA", self.temp), patch.object(studio.ModelPage, "start"):
+        with (patch.object(studio, "USER_DATA", self.temp), patch.object(studio.ModelPage, "start"),
+              patch.object(SdxlPanel, "start")):
             self.window = studio.Studio()
         self.addCleanup(self.window.close)
         self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -79,16 +82,40 @@ class StudioTest(unittest.TestCase):
     def test_model_status_opens_management(self):
         window = self.window
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "待下载  0/2")
+        self.assertEqual(window.model_status.text(), "待下载  0/3")
         window.model_status.click()
         self.assertIs(window.tabs.currentWidget(), window.models)
         window.models.model = self.temp / "test.pt"
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "模型可用  1/2")
+        self.assertEqual(window.model_status.text(), "模型可用  1/3")
         self.assertIn("LaMa · 扩图和遮挡补全　未就绪", window.model_status.toolTip())
         window.models.lama.model = self.temp / "lama.onnx"
         window.models.lama.idle()
-        self.assertEqual(window.model_status.text(), "模型就绪  2/2")
+        self.assertEqual(window.model_status.text(), "模型可用  2/3")
+        panel = window.models.sdxl
+        panel.inventory = {key: dict(ready=len(FILES[key]), local=0, partial=0, missing=0, remaining=0)
+                           for key in ("model", "lib")}
+        panel.update_controls()
+        self.assertEqual(window.model_status.text(), "模型就绪  3/3")
+        self.assertIn("SDXL · 生成式扩图　CPU 已就绪", window.model_status.toolTip())
+
+    def test_sdxl_shortcut_leads_to_matching_model_controls(self):
+        window = self.window
+        page = window.expand
+        window.tabs.setCurrentWidget(page)
+        page.engine.setCurrentIndex(page.engine.findData("cuda"))
+        path = self.temp / "备份"
+        path.mkdir()
+        panel = window.models.sdxl
+        with patch("qt_expand.installed", return_value=False), patch.object(page.process, "start") as start:
+            page.generate_image()
+            start.assert_not_called()
+        self.assertIs(window.tabs.currentWidget(), window.models)
+        self.assertEqual(panel.device.currentData(), "cuda")
+        with patch.object(panel, "start") as check:
+            panel.set_folder(str(path))
+        check.assert_called_once_with("check")
+        self.assertEqual(window.settings.value("sdxl/localFolder"), str(path))
 
     def test_navigation_fits_and_expansion_keeps_crop(self):
         window = self.window

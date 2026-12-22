@@ -123,3 +123,52 @@ class ExpandTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "校验"):
             receive("https://example.org/x", part, 6, "0"*64, Mock())
         self.assertFalse(part.exists())
+
+    def test_sdxl_scan_and_offline_import_reuse_components(self):
+        import hashlib
+        import tempfile
+        from zipfile import ZipFile
+        from sdxl_setup import install, installed, snapshot
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "sdxl"
+        local = base / "备份"
+        local.mkdir()
+        weight = local / "model_index.json"
+        weight.write_bytes(b"model")
+        wheel = local / "demo-1.0-py3-none-any.whl"
+        with ZipFile(wheel, "w") as archive:
+            archive.writestr("demo-1.0.dist-info/RECORD", "")
+            archive.writestr("demo/__init__.py", "")
+        model_url = "https://huggingface.co/org/model/resolve/rev/model_index.json"
+        wheel_url = "https://files.pythonhosted.org/packages/" + wheel.name
+        files = {"model": [(model_url, 5, hashlib.sha256(b"model").hexdigest())],
+                 "lib": [(wheel_url, wheel.stat().st_size, hashlib.sha256(wheel.read_bytes()).hexdigest())],
+                 "cuda": [("https://download.pytorch.org/whl/cu128/test-0-py3-none-any.whl", 10, "0"*64)]}
+        part = root / "cuda/test-0-py3-none-any.whl.part"
+        part.parent.mkdir(parents=True)
+        part.write_bytes(b"abc")
+        with patch("sdxl_setup.FILES", files), patch("sdxl_setup.urlopen") as fetch:
+            inventory = snapshot(root, local)
+            self.assertEqual([inventory[key]["local"] for key in ("model", "lib")], [1, 1])
+            self.assertEqual(inventory["cuda"]["remaining"], 7)
+            self.assertEqual(inventory["cuda"]["partial"], 1)
+            install("cuda", root, folder=local, offline=True)
+            fetch.assert_not_called()
+            self.assertTrue(installed("cpu", root))
+            self.assertFalse(installed("cuda", root))
+            self.assertTrue(weight.is_file())
+            self.assertTrue(wheel.is_file())
+            self.assertEqual(snapshot(root)["model"]["ready"], 1)
+
+    def test_sdxl_source_preserves_artifact_path(self):
+        from sdxl_setup import FILES, source_url
+        url = FILES["model"][0][0]
+        self.assertEqual(source_url("model", url, "https://mirror.example/snapshots/"),
+                         url.replace("https://huggingface.co", "https://mirror.example/snapshots"))
+        cuda = FILES["cuda"][0][0]
+        self.assertEqual(source_url("cuda", cuda, "https://mirror.example/cu128"),
+                         "https://mirror.example/cu128/" + cuda.rsplit("/", 1)[1])
+        for base in ("http://mirror.example", "https://user@mirror.example", "https://mirror.example?q=1"):
+            with self.assertRaises(ValueError):
+                source_url("model", url, base)

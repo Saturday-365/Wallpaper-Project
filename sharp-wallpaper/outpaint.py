@@ -129,7 +129,7 @@ def save_expanded(photo, folder, ratio, position, minimum, device, engine="lama"
         from sdxl_setup import installed
         from sdxl_expand import generate
         if device not in ("cuda", "cpu") or not installed(device):
-            raise ValueError("请先在智能扩图页下载对应的 SDXL 组件。")
+            raise ValueError("请先在模型管理页安装对应设备的 SDXL 组件。")
         expanded = generate(source, size, offset, device, prompt, seed, progress)
     else:
         model = Path(os.environ.get("SHARP_LAMA_MODEL") or RUNTIME / "lama.onnx")
