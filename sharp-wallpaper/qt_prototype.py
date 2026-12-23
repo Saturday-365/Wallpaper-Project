@@ -26,13 +26,18 @@ QUALITIES = {"720p": 1280*720, "1080p": 1920*1080, "1440p": 2560*1440,
              "4k": 3840*2160, "original": None}
 
 
-def load_preview(path):
+def load_preview(path, corners=None):
     # 预览与后端使用同一套 EXIF 方向约定。只将缩略图送往 Qt 画布。
     with Image.open(path) as src:
         if src.format not in {"JPEG", "PNG"}:
             raise ValueError("请选择 JPG 或 PNG 照片。")
         upright = ImageOps.exif_transpose(src)
         width, height = upright.size
+        if corners is not None and min(width, height) >= 128:
+            from expand_repair import corner
+            for side in ("left", "right"):
+                patch = upright.crop(corner(upright, side))
+                corners[side] = patch.resize((480, 208), Image.Resampling.LANCZOS).convert("RGB")
         upright.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
         rgba = upright.convert("RGBA")
         rgb = Image.new("RGB", rgba.size, "white")

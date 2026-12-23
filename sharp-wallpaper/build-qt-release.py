@@ -74,7 +74,7 @@ def add_qt(payload):
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
     for name in ("qt_prototype.py", "qt_design.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "sharp_device.py",
-                 "qt_sdxl_models.py", "sdxl_setup.py", "sdxl_expand.py",
+                 "qt_sdxl_models.py", "sdxl_setup.py", "sdxl_expand.py", "expand_repair.py",
                  "sdxl_files.json"):
         shutil.copyfile(APP / name, payload / name)
 

@@ -94,7 +94,7 @@ class ModelPage(QWidget):
         title = QLabel("旧版模型清理")
         title.setObjectName("section")
         cleanup.addWidget(title)
-        cleanup.addWidget(paragraph("可以删除旧版下载的 LaMa 模型和未完成的下载文件。"))
+        cleanup.addWidget(paragraph("智能扩图可用本机 LaMa 修补水印。删除后会改用局部插值，复杂纹理可能变模糊。"))
         self.cleanup_lama = QPushButton("删除旧版 LaMa 文件…")
         self.cleanup_lama.clicked.connect(self.remove_legacy_lama)
         cleanup.addWidget(self.cleanup_lama, alignment=Qt.AlignmentFlag.AlignLeft)

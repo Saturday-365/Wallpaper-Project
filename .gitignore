@@ -10,6 +10,7 @@ __pycache__/
 htmlcov/
 
 # Windows 打包和本机校验输出
+/testphoto/
 build/
 dist/
 reports/

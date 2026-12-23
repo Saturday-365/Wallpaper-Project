@@ -234,6 +234,25 @@ class StudioTest(unittest.TestCase):
             self.assertIs(window.tabs.currentWidget(), window.preview)
             load.assert_called_once_with(window.result)
 
+    def test_zoom_anchor_and_crop_export_without_model(self):
+        page = self.window.expand
+        path = self.temp / "构图.png"
+        Image.new("RGB", (800, 1000)).save(path)
+        self.window.tabs.setCurrentWidget(page)
+        page.open(path)
+        page.move_photo(300, 40)
+        page.canvas.zoomed.emit(25, 500., 240.)
+        self.assertEqual(page.canvas.target[1], (250, -10))
+        page.reset_frame()
+        page.zoom.setValue(300)
+        page.dest.setText(str(self.temp))
+        with patch("qt_expand.installed", return_value=False), patch.object(page.process, "start") as start:
+            page.generate.click()
+            args = start.call_args.args[1]
+            self.assertEqual(args[args.index("--zoom")+1], "300")
+            self.assertEqual(args[args.index("--origin")+1:args.index("--zoom")], ["-304", "-996"])
+        page.set_busy(False)
+
     def test_local_generation_uses_selected_sdxl_device(self):
         window = self.window
         page = window.expand

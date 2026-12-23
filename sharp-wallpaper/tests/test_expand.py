@@ -8,10 +8,72 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from outpaint import layout
+from outpaint import frame, layout, place, visible
 
 
 class ExpandTest(unittest.TestCase):
+    def test_single_bright_column_is_not_duplicated(self):
+        from export_wallpaper import RUNTIME
+        from sdxl_expand import composite
+        site = str(RUNTIME / "venv/Lib/site-packages")
+        sys.path.append(site)
+        self.addCleanup(sys.path.remove, site)
+        photo = Image.new("RGB", (100, 100), "gray")
+        photo.paste("white", (99, 0, 100, 100))
+        generated = Image.new("RGB", (200, 100), "gray")
+        result = composite(photo, generated, generated.size, (0, 0))
+        self.assertEqual(result.getpixel((99, 50)), (255, 255, 255))
+        self.assertEqual(result.getpixel((100, 50)), (128, 128, 128))
+
+    def test_background_guide_preserves_center_and_single_side(self):
+        from export_wallpaper import RUNTIME
+        from sdxl_expand import background_guide, prepare
+        site = str(RUNTIME / "venv/Lib/site-packages")
+        sys.path.append(site)
+        self.addCleanup(sys.path.remove, site)
+        photo = Image.new("RGB", (500, 500), (45, 105, 205))
+        rgb, mask = prepare(photo, (1000, 1000), (250, 250))
+        guide, strength = background_guide(rgb, mask)
+        self.assertLess(strength, 1)
+        self.assertEqual(guide.getpixel((0, 0)), (45, 105, 205))
+        self.assertEqual(guide.getpixel((512, 512)), (45, 105, 205))
+        rgb, mask = prepare(photo, (1000, 500), (500, 0))
+        self.assertEqual(background_guide(rgb, mask)[1], 1)
+
+    def test_free_frame_crop_and_large_photo(self):
+        photo = Image.new("RGB", (400, 300))
+        photo.putpixel((50, 100), (1, 2, 3))
+        canvas, origin, scaled = frame(photo.size, (4, 3), 0, 100, (-50, -100))
+        part, offset = place(photo, canvas, origin, scaled)
+        self.assertEqual(offset, (0, 0))
+        self.assertEqual(part.size, (350, 200))
+        self.assertEqual(part.getpixel((0, 0)), (1, 2, 3))
+        with self.assertRaises(ValueError):
+            visible(canvas, (400, 0), scaled)
+        canvas, origin, scaled = frame((7000, 8750), (16, 9), 0, 100)
+        self.assertLessEqual(canvas[0]*canvas[1], 89_000_000)
+        self.assertEqual(canvas[0]*9, canvas[1]*16)
+        self.assertEqual(visible(canvas, origin, scaled)[1], scaled)
+
+    def test_color_reaches_outer_corners_and_repair_is_local(self):
+        from export_wallpaper import RUNTIME
+        from sdxl_expand import match_color
+        from expand_repair import repair
+        site = str(RUNTIME / "venv/Lib/site-packages")
+        sys.path.append(site)
+        self.addCleanup(sys.path.remove, site)
+        photo = Image.new("RGB", (400, 400), (100, 140, 170))
+        generated = Image.new("RGB", (1400, 1400), (115, 145, 162))
+        result = match_color(photo, generated, generated.size, (500, 500))
+        self.assertEqual(result.getpixel((0, 0)), (100, 140, 170))
+        self.assertEqual(result.getpixel((1399, 1399)), (100, 140, 170))
+        self.assertEqual(result.getpixel((700, 700)), (115, 145, 162))
+        for side, x in (("left", 40), ("right", 320)):
+            source = photo.copy()
+            source.paste("white", (x, 380, x+6, 386))
+            repair(source, side, (140, 120, 200, 172), True)
+            self.assertEqual(source.tobytes(), photo.tobytes())
+
     def test_portrait_and_position(self):
         self.assertEqual(layout((1080, 1920), (16, 9)), ((3424, 1926), (1172, 3)))
         self.assertEqual(layout((800, 1000), (1920, 1080), 0, 2560), ((2560, 1440), (0, 220)))

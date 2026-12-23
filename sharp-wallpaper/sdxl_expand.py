@@ -17,15 +17,25 @@ NEGATIVE = ("extra people, duplicate person, extra face, extra hands, repeated o
             "frame, split image, text, watermark, illustration, artifacts, low quality")
 
 
-def prepare(photo, size, offset):
-    # 只在一次推理所需的低分辨率上做遮罩，两侧同时生成，共用整张照片的上下文。
-    scale = min(math.sqrt(1048576 / math.prod(size)), 1536 / max(size))
-    canvas = tuple(max(256, round(length * scale / 64) * 64) for length in size)
-    dim = tuple(max(1, round(length * target / full)) for length, target, full in zip(photo.size, canvas, size))
+def model_rect(photo_size, size, offset, canvas):
+    dim = tuple(max(1, round(length * target / full)) for length, target, full in zip(photo_size, canvas, size))
     xy = tuple(min(target-length, round(pos * target / full))
                for target, length, pos, full in zip(canvas, dim, offset, size))
-    if min(dim) < 48:
-        raise ValueError("原图在目标画布中占比太小，请先缩小扩图范围。")
+    return dim, xy
+
+
+def model_layout(photo_size, size, offset):
+    scale = min(math.sqrt(1048576 / math.prod(size)), 1536 / max(size))
+    canvas = tuple(max(256, round(length * scale / 64) * 64) for length in size)
+    dim, xy = model_rect(photo_size, size, offset, canvas)
+    if min(dim) < 48 or min(photo_size) < 2:
+        raise ValueError("画布内的照片太少，请放大照片或将它移回画布。")
+    return canvas, dim, xy
+
+
+def prepare(photo, size, offset):
+    # 只在一次推理所需的低分辨率上做遮罩，两侧同时生成，共用整张照片的上下文。
+    canvas, dim, xy = model_layout(photo.size, size, offset)
     rgb = Image.new("RGB", canvas, (127, 127, 127))
     rgb.paste(photo.convert("RGB").resize(dim, Image.Resampling.LANCZOS), xy)
     mask = Image.new("L", canvas, 255)
@@ -34,6 +44,148 @@ def prepare(photo, size, offset):
     mask.paste(0, (left + (5 if left else 0), top + (5 if top else 0),
                    right - (5 if right < canvas[0] else 0), bottom - (5 if bottom < canvas[1] else 0)))
     return rgb, mask
+
+
+def background_guide(rgb, mask):
+    """四边均有留白时，用边缘颜色引导起始画面，降低生成画框的概率。"""
+    import numpy as np
+    from PIL import ImageFilter, ImageOps
+
+    left, top, right, bottom = ImageOps.invert(mask).getbbox()
+    margins = left, top, rgb.width-right, rgb.height-bottom
+    if min(margins) < 12:
+        return rgb, 1.
+    patch = rgb.crop((left, top, right, bottom))
+    padded = np.pad(np.asarray(patch), ((top, margins[3]), (left, margins[2]), (0, 0)), mode="edge")
+    # 远处仅保留大致的冷暖和明暗，避免把边缘像素拉成贯穿画面的条带。
+    base = Image.fromarray(padded)
+    dy, dx = np.ogrid[:rgb.height, :rgb.width]
+    distance = np.hypot(dx - dx.clip(left, right-1), dy - dy.clip(top, bottom-1))
+    blend = Image.fromarray((distance * 2).clip(0, 255).astype(np.uint8))
+    guide = Image.composite(base.filter(ImageFilter.GaussianBlur(100)),
+                            base.filter(ImageFilter.GaussianBlur(14)), blend)
+    guide.paste(patch, (left, top))
+    return guide, .9
+
+
+def match_color(photo, generated, size, offset):
+    """在模型分辨率估计各边的低频色差，校正延伸到画布尽头。"""
+    import numpy as np
+    from scipy.ndimage import gaussian_filter, gaussian_filter1d
+
+    (w, h), (x, y) = model_rect(photo.size, size, offset, generated.size)
+    if min(w, h) < 48:
+        return generated
+    pixels = np.asarray(generated, dtype=np.float32).copy()
+    reference = photo.resize((w, h), Image.Resampling.LANCZOS).convert("RGB")
+    original = np.asarray(reference, dtype=np.float32)
+    difference = original - pixels[y:y+h, x:x+w]
+    difference = gaussian_filter(difference, (3, 3, 0))
+    correction = np.zeros_like(pixels)
+
+    def side(strip, inside, outside, target):
+        if not target.size:
+            return
+        # 略过遮罩重绘带，降低内容错位、极端明暗差的影响。
+        depth = min(88, strip.shape[0]//2)
+        samples = strip[12:depth, 10:-10]
+        median = np.median(samples, axis=0)
+        deviation = np.abs(samples - median).mean(axis=(0, 2))
+        confidence = np.clip(1 - deviation / 22, 0, 1)
+        confidence *= np.clip((52 - np.abs(median).max(axis=1)) / 30, 0, 1)
+        base = np.median(median, axis=0)
+        local = (.65*median + .35*base) * confidence[:, None]
+        curve = gaussian_filter1d(local, 22, axis=0).clip(-24, 24)
+        curve = np.pad(curve, ((10, 10), (0, 0)), mode="edge")
+        # 已知区受去噪约束，可能很准而外侧仍偏色。只比较近处材质连续的段落。
+        if len(outside) >= 32:
+            inner = inside[2:18]
+            outer = outside[5:21]
+            near = np.median(outer, axis=0)
+            residual = np.median(inner, axis=0) - near - curve
+            drift = np.abs(np.median(outside[21:48], axis=0) - near).max(axis=1)
+            spread = np.maximum(inner.std(axis=0), outer.std(axis=0)).mean(axis=1)
+            trust = np.clip((32 - np.abs(residual).max(axis=1))/16, 0, 1)
+            trust *= np.clip((28 - drift)/20, 0, 1) * np.clip((24 - spread)/16, 0, 1)
+            smooth = gaussian_filter1d(residual * trust[:, None], 24, axis=0)
+            curve += .85 * smooth.clip(-16, 16)
+        target += curve
+
+    side(difference, original, pixels[:y, x:x+w][::-1], correction[:y, x:x+w])
+    side(difference[::-1], original[::-1], pixels[y+h:, x:x+w], correction[y+h:, x:x+w])
+    across = difference.transpose(1, 0, 2)
+    horizontal = original.transpose(1, 0, 2)
+    left = pixels[y:y+h, :x].transpose(1, 0, 2)
+    right = pixels[y:y+h, x+w:].transpose(1, 0, 2)
+    side(across, horizontal, left[::-1], correction[y:y+h, :x].transpose(1, 0, 2))
+    side(across[::-1], horizontal[::-1], right, correction[y:y+h, x+w:].transpose(1, 0, 2))
+    # 角落按到两条边的距离插值，避免生成区出现新的分界线。
+    for row, dy in ((y, -1), (y+h-1, 1)):
+        rows = np.arange(row+dy, -1 if dy < 0 else generated.height, dy)
+        for col, dx in ((x, -1), (x+w-1, 1)):
+            cols = np.arange(col+dx, -1 if dx < 0 else generated.width, dx)
+            if not len(rows) or not len(cols):
+                continue
+            a = np.abs(rows-row)[:, None]
+            b = np.abs(cols-col)[None, :]
+            ratio = (a/(a+b))[..., None]
+            correction[np.ix_(rows, cols)] = (ratio * correction[row+dy, col]
+                                              + (1-ratio) * correction[row, col+dx])
+    pixels += correction
+    return Image.fromarray(pixels.round().clip(0, 255).astype(np.uint8))
+
+
+def trim_reflected_lines(image, photo, offset):
+    """原片边缘若有单像素亮线或暗线，阻止镜像接缝将它加倍。"""
+    import numpy as np
+    from scipy.ndimage import gaussian_filter1d
+
+    x, y = offset
+    w, h = photo.size
+    if min(w, h) < 4:
+        return
+
+    def check(box, target, axis, reverse):
+        # 只读取原片边缘三列或三行，兼顾大图内存占用。
+        patch = photo.crop(box)
+        strip = np.asarray(patch.convert("RGB"), dtype=np.float32)
+        values = np.moveaxis(strip, axis, 0).mean(axis=2)
+        edge, near, inner = values[::-1] if reverse else values
+        jump = edge-near
+        if abs(np.median(jump)) < 10 or np.mean(np.abs(jump) > 4*np.abs(near-inner)+3) < .7:
+            return
+        middle = (1, 0, 2, h) if axis == 1 else (0, 1, w, 2)
+        image.paste(patch.crop(middle), target)
+        # 异常边线也会使前面的曝光匹配偏亮。用靠内一行作基准，消除外侧的残余光晕。
+        start = target[0] if axis == 1 else target[1]
+        limit = image.width if axis == 1 else image.height
+        depth = min(192, limit-start if reverse else start+1, min(w, h)//6)
+        if depth < 32:
+            return
+        low = start if reverse else start-depth+1
+        area = (low, y, low+depth, y+h) if axis == 1 else (x, low, x+w, low+depth)
+        pixels = np.array(image.crop(area), dtype=np.float32)
+        rows = np.moveaxis(pixels, axis, 0)[..., :3]
+        if not reverse:
+            rows = rows[::-1]
+        sample = rows[depth//5:depth//2]
+        bias = rows[0] - np.median(sample, axis=0)
+        trust = np.clip(1 - sample.std(axis=0).mean(axis=1)/15, 0, 1)
+        trust *= np.clip((42 - np.abs(bias).max(axis=1))/20, 0, 1)
+        correction = gaussian_filter1d(bias * trust[:, None], 12, axis=0)
+        ramp = np.linspace(0, 1, depth)
+        weight = np.minimum(1, ramp*5) * np.minimum(1, (1-ramp)*1.8)
+        rows += correction.clip(-20, 20) * weight[:, None, None]
+        image.paste(Image.fromarray(pixels.round().clip(0, 255).astype(np.uint8)), area)
+
+    if x:
+        check((0, 0, 3, h), (x-1, y), 1, False)
+    if x+w < image.width:
+        check((w-3, 0, w, h), (x+w, y), 1, True)
+    if y:
+        check((0, 0, w, 3), (x, y-1), 0, False)
+    if y+h < image.height:
+        check((0, h-3, w, h), (x, y+h), 0, True)
 
 
 def composite(photo, generated, size, offset):
@@ -103,11 +255,12 @@ def composite(photo, generated, size, offset):
             image.paste(Image.fromarray(pixels.round().astype(np.uint8)), box)
     if photo.mode == "RGBA":
         image = image.convert("RGBA")
+    trim_reflected_lines(image, photo, offset)
     image.paste(photo, offset)
     return image
 
 
-def generate(photo, size, offset, device, prompt, seed, progress, root=ROOT, steps=28):
+def generate(photo, size, offset, device, prompt, seed, progress, root=ROOT, steps=28, profile=None):
     cuda = device == "cuda"
     # 关闭联网查询和遥测。照片、提示词、种子仅传给本机模型。
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
@@ -123,7 +276,19 @@ def generate(photo, size, offset, device, prompt, seed, progress, root=ROOT, ste
     if not cuda:
         torch.set_num_threads(min(8, os.cpu_count() or 1))
     progress.update(5, "正在载入 SDXL 扩图模型")
-    rgb, mask = prepare(photo, size, offset)
+    working = photo
+    if profile:
+        from io import BytesIO
+        from PIL import ImageCms
+        try:
+            source_profile = ImageCms.ImageCmsProfile(BytesIO(profile))
+            srgb = ImageCms.createProfile("sRGB")
+            working = ImageCms.profileToProfile(photo.convert("RGB"), source_profile, srgb)
+        except (OSError, ImageCms.PyCMSError):
+            report("STAGE", "原片色彩配置无法转换，使用原始 RGB 值")
+            profile = None
+    rgb, mask = prepare(working, size, offset)
+    rgb, strength = background_guide(rgb, mask)
     pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
         str(root / "model"), variant="fp16", torch_dtype=torch.float16 if cuda else torch.float32,
         local_files_only=True, use_safetensors=True, add_watermarker=False)
@@ -146,15 +311,20 @@ def generate(photo, size, offset, device, prompt, seed, progress, root=ROOT, ste
         sigma = pipe.scheduler.sigmas[pipe.scheduler.step_index].to(z)
         known = values["masked_image_latents"][:1] + noise*sigma
         values["latents"] = torch.lerp(known, z, values["mask"][:1])
-        progress.update(10 + 76*(step+1)//steps, f"SDXL · 生成画面 {step+1}/{steps}")
+        total = pipe.num_timesteps
+        progress.update(10 + 76*(step+1)//total, f"SDXL · 生成画面 {step+1}/{total}")
         return values
 
     progress.update(9, "正在编码原片和扩图范围")
     description = (prompt.strip() + ", " if prompt.strip() else "") + DEFAULT_PROMPT
     result = pipe(prompt=description, negative_prompt=NEGATIVE, image=rgb, mask_image=mask,
-                  width=rgb.width, height=rgb.height, strength=1., guidance_scale=4.5,
+                  width=rgb.width, height=rgb.height, strength=strength, guidance_scale=4.5,
                   num_inference_steps=steps, generator=torch.Generator(device="cpu").manual_seed(seed),
                   callback_on_step_end=update,
                   callback_on_step_end_tensor_inputs=["latents", "mask", "masked_image_latents"]).images[0]
+    progress.update(87, "正在匹配扩展区域的亮度和色调")
+    result = match_color(working, result, size, offset)
+    if profile:
+        result = ImageCms.profileToProfile(result, srgb, source_profile)
     progress.update(89, "正在融合边缘并恢复原始像素")
     return composite(photo, result, size, offset)
