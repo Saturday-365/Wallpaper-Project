@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.1.4"
+VERSION = "2.2.2"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -74,8 +74,7 @@ def add_qt(payload):
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
     for name in ("qt_prototype.py", "qt_design.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "sharp_device.py",
-                 "qt_sdxl_models.py", "sdxl_setup.py", "sdxl_expand.py", "expand_repair.py",
-                 "sdxl_files.json"):
+                 "expand_repair.py", "qt_clipboard.py"):
         shutil.copyfile(APP / name, payload / name)
 
 
@@ -125,7 +124,7 @@ def build(version, portable_only=False):
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
             "SHARP 用于空间重建。可在制作页点“扩展原图”，在预览页拖入项目文件夹或 ZIP。\n"
-            "大范围扩图可在模型管理页检查、导入或下载 SDXL。NVIDIA 模式首次下载约 10.5 GB，CPU 模式约 7 GB。\n"
+            "在 GPT 扩图页导出素材，先向 ChatGPT 上传构图参考图，双图模式再上传高清原图，最后粘贴提示词。\n"
             "分层视差默认上限 30 帧/秒，支持 15、24、30、60。可在“模型管理 → 旧版模型清理”删除旧版 LaMa 文件。\n"
             "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"

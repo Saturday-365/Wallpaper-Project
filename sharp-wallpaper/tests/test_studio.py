@@ -15,8 +15,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qt_prototype as studio
 import qt_workspace_pages as pages
-from qt_sdxl_models import SdxlPanel
-from sdxl_setup import FILES
+from outpaint import ORIGINAL, REFERENCE
 
 
 class StudioTest(unittest.TestCase):
@@ -26,8 +25,7 @@ class StudioTest(unittest.TestCase):
 
     def setUp(self):
         self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        with (patch.object(studio, "USER_DATA", self.temp), patch.object(studio.ModelPage, "start"),
-              patch.object(SdxlPanel, "start")):
+        with patch.object(studio, "USER_DATA", self.temp), patch.object(studio.ModelPage, "start"):
             self.window = studio.Studio()
         self.addCleanup(self.window.close)
         self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -65,7 +63,7 @@ class StudioTest(unittest.TestCase):
         self.app.processEvents()
         page.use_current.click()
         self.assertEqual(page.canvas.size_px, (800, 1000))
-        page.minimum.setCurrentIndex(1)
+        page.minimum.setCurrentIndex(page.minimum.findData(2560))
         self.assertEqual(page.canvas.target, ((2560, 1440), (880, 220)))
         page.position.setValue(0)
         self.assertEqual(page.canvas.target[1], (0, 220))
@@ -74,27 +72,18 @@ class StudioTest(unittest.TestCase):
         self.assertFalse(page.generate.isEnabled())
         page.custom.setText("21：9")
         self.assertTrue(page.generate.isEnabled())
-        with patch("qt_expand.installed", return_value=False):
-            page.generate.click()
-        self.assertIs(window.tabs.currentWidget(), window.models)
+        self.assertIn("图二", page.prompt())
         self.assertEqual(window.view.crop_pixels()[2:], (800, 800))
 
     def test_model_status_opens_management(self):
         window = self.window
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "待下载  0/2")
+        self.assertEqual(window.model_status.text(), "SHARP 待下载")
         window.model_status.click()
         self.assertIs(window.tabs.currentWidget(), window.models)
         window.models.model = self.temp / "test.pt"
         window.models.idle()
-        self.assertEqual(window.model_status.text(), "模型可用  1/2")
-        self.assertIn("SDXL · 生成式扩图　未就绪", window.model_status.toolTip())
-        panel = window.models.sdxl
-        panel.inventory = {key: dict(ready=len(FILES[key]), local=0, partial=0, missing=0, remaining=0)
-                           for key in ("model", "lib")}
-        panel.update_controls()
-        self.assertEqual(window.model_status.text(), "模型就绪  2/2")
-        self.assertIn("SDXL · 生成式扩图　CPU 已就绪", window.model_status.toolTip())
+        self.assertEqual(window.model_status.text(), "SHARP 已就绪")
 
     def test_legacy_cleanup_requires_confirmation_and_keeps_other_files(self):
         data = self.temp / "appdata"
@@ -120,24 +109,6 @@ class StudioTest(unittest.TestCase):
             self.assertFalse(any(path.exists() for path in legacy))
             self.assertTrue(all(path.is_file() for path in keep))
             done.assert_called_once()
-
-    def test_sdxl_shortcut_leads_to_matching_model_controls(self):
-        window = self.window
-        page = window.expand
-        window.tabs.setCurrentWidget(page)
-        page.engine.setCurrentIndex(page.engine.findData("cuda"))
-        path = self.temp / "备份"
-        path.mkdir()
-        panel = window.models.sdxl
-        with patch("qt_expand.installed", return_value=False), patch.object(page.process, "start") as start:
-            page.generate_image()
-            start.assert_not_called()
-        self.assertIs(window.tabs.currentWidget(), window.models)
-        self.assertEqual(panel.device.currentData(), "cuda")
-        with patch.object(panel, "start") as check:
-            panel.set_folder(str(path))
-        check.assert_called_once_with("check")
-        self.assertEqual(window.settings.value("sdxl/localFolder"), str(path))
 
     def test_navigation_fits_and_expansion_keeps_crop(self):
         window = self.window
@@ -234,7 +205,49 @@ class StudioTest(unittest.TestCase):
             self.assertIs(window.tabs.currentWidget(), window.preview)
             load.assert_called_once_with(window.result)
 
-    def test_zoom_anchor_and_crop_export_without_model(self):
+    def test_direction_controls_follow_visible_gaps(self):
+        page = self.window.expand
+        self.window.tabs.setCurrentWidget(page)
+        path = self.temp / "构图.png"
+        Image.new("RGB", (900, 1080)).save(path)
+        page.open(path)
+        top = page.direction_fields["top"]
+        self.assertFalse(top.isVisible())
+        page.zoom.setValue(79)
+        self.assertTrue(top.isVisible())
+        top.setText("延伸发丝")
+        self.assertIn("延伸发丝", page.prompt())
+        page.mode.setCurrentIndex(1)
+        self.assertFalse(page.copy_images[1].isVisible())
+        self.assertNotIn("图二", page.prompt())
+        page.reset_frame()
+        self.assertNotIn("延伸发丝", page.prompt())
+
+    def test_position_sliders_snap_and_direct_copy(self):
+        page = self.window.expand
+        path = self.temp / "构图.png"
+        Image.new("RGB", (800, 1000)).save(path)
+        self.window.tabs.setCurrentWidget(page)
+        page.open(path)
+        page.notes.setPlainText("海边的风，柔和的光。")
+        with patch("qt_expand.copy_text") as copy:
+            page.copy.click()
+            self.assertIn("海边的风", copy.call_args.args[1])
+            self.assertEqual(copy.call_args.args[1], page.prompt())
+        self.assertTrue(page.copy_images[1].isEnabled())
+        page.axes[0].setValue(150)
+        page.axes[1].setValue(40)
+        page.adjust_axis(1, -1)
+        self.assertEqual(page.canvas.target[1], (150, 39))
+        page.adjust_axis(1, 0)
+        self.assertEqual(page.canvas.target[1], (150, 4))
+        page.reset_frame()
+        self.assertEqual(page.canvas.target[1], (496, 4))
+        self.assertEqual(page.canvas.snap_edges((1, 1)), [0, 0])
+        page.turn(90)
+        self.assertEqual(page.canvas.snap_edges((101, -99)), [100, -100])
+
+    def test_zoom_rotation_history_and_materials(self):
         page = self.window.expand
         path = self.temp / "构图.png"
         Image.new("RGB", (800, 1000)).save(path)
@@ -244,36 +257,24 @@ class StudioTest(unittest.TestCase):
         page.canvas.zoomed.emit(25, 500., 240.)
         self.assertEqual(page.canvas.target[1], (250, -10))
         page.reset_frame()
-        page.zoom.setValue(300)
+        page.turn(-8.5)
+        self.assertIn("逆时针旋转 8.5°", page.prompt())
+        page.history_step(-1)
+        self.assertEqual(page.angle.value(), 0)
+        page.history_step(1)
+        self.assertEqual(page.angle.value(), -8.5)
+        page.language.setCurrentIndex(1)
+        page.notes.setPlainText("Sea and sky")
+        self.assertIn("counterclockwise", page.prompt())
+        self.assertIn("Sea and sky", page.prompt())
         page.dest.setText(str(self.temp))
-        with patch("qt_expand.installed", return_value=False), patch.object(page.process, "start") as start:
+        with patch.object(QMessageBox, "warning") as warning:
             page.generate.click()
-            args = start.call_args.args[1]
-            self.assertEqual(args[args.index("--zoom")+1], "300")
-            self.assertEqual(args[args.index("--origin")+1:args.index("--zoom")], ["-304", "-996"])
-        page.set_busy(False)
-
-    def test_local_generation_uses_selected_sdxl_device(self):
-        window = self.window
-        page = window.expand
-        window.tabs.setCurrentWidget(page)
-        path = self.temp / "原图.png"
-        Image.new("RGB", (800, 1000)).save(path)
-        page.open(path)
-        page.engine.setCurrentIndex(page.engine.findData("cuda"))
-        page.dest.setText(str(self.temp))
-        page.prompt.setText("-window, soft light")
-        self.assertTrue(page.prompt.isVisible())
-        with patch("qt_expand.installed", return_value=True), patch.object(page.process, "start") as start:
-            page.seed.setText("-1")
-            page.generate.click()
-            start.assert_not_called()
-            page.seed.setText("42")
-            page.generate.click()
-            args = start.call_args.args[1]
-            self.assertEqual(args[-5:], ["--device", "cuda", "--prompt=-window, soft light",
-                                         "--seed", "42"])
-            self.assertTrue(page.cancel.isEnabled())
-            self.assertFalse(page.engine.isEnabled())
-        page.set_busy(False)
-        self.assertTrue(page.engine.isEnabled())
+            self.assertTrue(page.process.waitForFinished(15000))
+            warning.assert_not_called()
+        self.assertTrue((page.output / ORIGINAL).is_file())
+        with Image.open(page.output / REFERENCE) as guide:
+            self.assertEqual(guide.size, page.canvas.target[0])
+        self.assertEqual((page.output / "扩图提示词.txt").read_text(encoding="utf8"), page.prompt())
+        page.zoom.setValue(120)
+        self.assertFalse(page.reveal.isEnabled())

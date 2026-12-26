@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
 
 from export_wallpaper import RUNTIME, USER_DATA
 from qt_model_worker import sharp_model
-from qt_sdxl_models import SdxlPanel
 
 
 def paragraph(text):
@@ -36,7 +35,7 @@ def card(layout):
 class ModelPage(QWidget):
     status_changed = Signal(str)
 
-    def __init__(self, settings=None):
+    def __init__(self):
         super().__init__()
         self.spec = sharp_model()
         self.model = None
@@ -88,13 +87,11 @@ class ModelPage(QWidget):
         notice = paragraph("SHARP 模型仅限非商业科学研究和学术开发，许可不包含产品开发。")
         notice.setObjectName("muted")
         page.addWidget(notice)
-        self.sdxl = SdxlPanel(settings)
-        card(page).addWidget(self.sdxl)
         cleanup = card(page)
         title = QLabel("旧版模型清理")
         title.setObjectName("section")
         cleanup.addWidget(title)
-        cleanup.addWidget(paragraph("智能扩图可用本机 LaMa 修补水印。删除后会改用局部插值，复杂纹理可能变模糊。"))
+        cleanup.addWidget(paragraph("GPT 扩图助手可用本机 LaMa 修补水印。删除后会改用局部插值，复杂纹理可能变模糊。"))
         self.cleanup_lama = QPushButton("删除旧版 LaMa 文件…")
         self.cleanup_lama.clicked.connect(self.remove_legacy_lama)
         cleanup.addWidget(self.cleanup_lama, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -213,7 +210,6 @@ class ModelPage(QWidget):
         self.recheck.setEnabled(True)
 
     def shutdown(self):
-        self.sdxl.shutdown()
         if self.job.state() != QProcess.ProcessState.NotRunning:
             self.pausing = False
             self.job.kill()

@@ -96,7 +96,7 @@ class Studio(QMainWindow):
         self.tabs.addTab(root, "制作壁纸")
         self.preview = PreviewPage()
         self.tabs.addTab(self.preview, "壁纸预览")
-        self.models = ModelPage(self.settings)
+        self.models = ModelPage()
         self.guide = GuidePage()
         self.tabs.addTab(self.models, "模型管理")
         self.tabs.addTab(self.guide, "导入指南")
@@ -114,7 +114,6 @@ class Studio(QMainWindow):
         self.model_status.setObjectName("badge")
         self.model_status.clicked.connect(lambda: self.tabs.setCurrentWidget(self.models))
         self.models.status_changed.connect(self.refresh_models)
-        self.models.sdxl.status_changed.connect(self.refresh_models)
         self.refresh_models()
         badge = QWidget()
         badge_layout = QHBoxLayout(badge)
@@ -158,7 +157,7 @@ class Studio(QMainWindow):
         self.fit = QPushButton("适应窗口")
         self.fit.clicked.connect(self.view.fit_photo)
         self.to_expand = QPushButton("扩展原图")
-        self.to_expand.setToolTip("使用未裁切的照片进行智能扩图，保留制作页的选区。")
+        self.to_expand.setToolTip("使用未裁切的照片准备 GPT 扩图素材，保留制作页的选区。")
         self.to_expand.setIcon(symbol("expand"))
         self.to_expand.clicked.connect(self.expand_original)
         self.to_expand.hide()
@@ -253,7 +252,7 @@ class Studio(QMainWindow):
                 pass
         self.destination = PathEdit(folder if Path(folder).is_absolute() else str(Path(pictures) / "空间壁纸"))
         self.expand = ExpandPage(self, RATIOS, load_preview)
-        self.tabs.insertTab(2, self.expand, "智能扩图")
+        self.tabs.insertTab(2, self.expand, "GPT 扩图")
         self.tab_icons = [symbol(name) for name in ("photo", "eye", "expand", "layers", "book")]
         self.compact = None
         for index in range(self.tabs.count()):
@@ -311,25 +310,13 @@ class Studio(QMainWindow):
 
     def refresh_models(self):
         models = self.models
-        sdxl = models.sdxl
-        ready = int(bool(models.model)) + int(sdxl.ready("cpu"))
-        operations = {models.operation, sdxl.operation} - {None}
-        label = "正在检查" if operations else "模型就绪" if ready == 2 else "模型可用" if ready else "待下载"
-        if "download" in operations:
-            label = "下载中"
-        elif "offline" in operations:
-            label = "导入中"
-        self.model_status.setText(f"{label}  {ready}/2")
-        self.model_status.setIcon(symbol("dot", "#13a078" if ready == 2 else "#2278da" if operations else "#ce7b0d"))
         state = {"check": "检查中", "download": "下载中"}.get(models.operation)
-        lines = [f"SHARP · 空间重建　{state or ('已就绪' if models.model else '未就绪')}"]
-        sdxl_state = {"check": "检查中", "download": "下载中", "offline": "导入中"}.get(sdxl.operation)
-        if sdxl_state is None:
-            sdxl_state = ("CPU 和 NVIDIA 已就绪" if sdxl.ready("cuda") else
-                          "CPU 已就绪" if sdxl.ready("cpu") else "未就绪")
-        lines.append(f"SDXL · 生成式扩图　{sdxl_state}")
-        self.model_status.setToolTip("\n".join(lines))
-        self.model_status.setAccessibleDescription("，".join(lines))
+        label = state or ("已就绪" if models.model else "待下载")
+        color = "#2278da" if state else "#13a078" if models.model else "#ce7b0d"
+        self.model_status.setText(f"SHARP {label}")
+        self.model_status.setIcon(symbol("dot", color))
+        self.model_status.setToolTip(f"SHARP · 空间重建　{label}")
+        self.model_status.setAccessibleDescription(self.model_status.toolTip())
 
     def expand_original(self):
         self.tabs.setCurrentWidget(self.expand)
@@ -503,7 +490,7 @@ class Studio(QMainWindow):
     def closeEvent(self, event):
         if self.expand.busy():
             self.tabs.setCurrentWidget(self.expand)
-            self.expand.status.setText("正在扩图，请等待保存或取消后再关闭窗口。")
+            self.expand.status.setText("正在导出素材，请在导出完成后关闭窗口。")
             event.ignore()
         elif self.process.state() != QProcess.ProcessState.NotRunning:
             self.status.setText("正在生成，请在导出完成后关闭窗口。")
