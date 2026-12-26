@@ -424,7 +424,6 @@ class PreviewPage(QWidget):
         self.setAcceptDrops(True)
         self.latest = self.loaded = self.job = None
         self.pending_latest = False
-        self.canvas = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 16, 22, 18)
         layout.setSpacing(14)
@@ -477,6 +476,10 @@ class PreviewPage(QWidget):
         self.stack.addWidget(self.empty)
         self.photo = PhotoCanvas()
         self.stack.addWidget(self.photo)
+        # 主窗口显示前加入隐藏画布，避免首次预览时 Qt 重建原生窗口。
+        self.canvas = SceneCanvas()
+        self.canvas.failed.connect(self.display_error, Qt.ConnectionType.QueuedConnection)
+        self.stack.addWidget(self.canvas)
         panel = Inspector()
         body.addWidget(panel)
         controls = panel.controls
@@ -617,10 +620,6 @@ class PreviewPage(QWidget):
         if job.scene is None:
             self.status.setText(job.error)
             return
-        if self.canvas is None:
-            self.canvas = SceneCanvas()
-            self.canvas.failed.connect(self.display_error, Qt.ConnectionType.QueuedConnection)
-            self.stack.addWidget(self.canvas)
         self.loaded = job.path
         scene = job.scene
         self.canvas.set_scene(scene, job.texture)
@@ -642,6 +641,8 @@ class PreviewPage(QWidget):
 
     def restore_parameters(self):
         scene = self.canvas.scene
+        if scene is None:
+            return
         self.framing.setValue(scene.framing)
         self.strength.setValue(scene.strength)
         self.adjust_strength(scene.strength)
@@ -651,6 +652,8 @@ class PreviewPage(QWidget):
         self.adjust_detail(scene.detail)
 
     def show_preview(self, current):
+        if current is self.canvas and self.canvas.scene is None:
+            current = self.empty
         if current is self.photo:
             size = self.photo.image.size()
         elif current is self.canvas:
@@ -682,7 +685,7 @@ class PreviewPage(QWidget):
         self.framing_value.setText(f"{value}%")
         self.photo.framing = value if self.framing.isEnabled() else None
         self.photo.update()
-        if self.canvas:
+        if self.canvas.scene is not None:
             self.canvas.framing = value if self.framing.isEnabled() else 50
             self.canvas.update()
 
@@ -711,7 +714,7 @@ class PreviewPage(QWidget):
 
     def switch_mode(self, still):
         self.show_preview(self.photo if still else self.canvas)
-        self.set_motion_controls(not still)
+        self.set_motion_controls(not still and self.canvas.scene is not None)
 
     def set_motion_controls(self, enabled):
         for widget in (self.strength_label, self.strength, self.smoothing_label, self.smoothing, self.restore):
@@ -723,19 +726,19 @@ class PreviewPage(QWidget):
 
     def adjust_detail(self, value):
         self.values[self.detail].setText(f"{value}%")
-        if self.canvas:
+        if self.canvas.scene is not None:
             self.canvas.detail = value
             self.canvas.update()
 
     def adjust_smoothing(self, value):
         self.values[self.smoothing].setText(f"{value}%")
-        if self.canvas:
+        if self.canvas.scene is not None:
             self.canvas.smoothing = value
             self.canvas.update()
 
     def adjust_strength(self, value):
         self.values[self.strength].setText(f"{value}%")
-        if self.canvas:
+        if self.canvas.scene is not None:
             self.canvas.set_strength(value)
 
     def showEvent(self, event):

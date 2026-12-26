@@ -173,6 +173,40 @@ class StudioTest(unittest.TestCase):
             page.aspect.setCurrentIndex(0)
             self.assertEqual(page.area.source_size, image.size())
 
+    def test_preview_canvas_belongs_to_window_before_first_load(self):
+        window = self.window
+        page = window.preview
+        handle = window.windowHandle()
+        native_id = window.winId()
+        canvas = page.canvas
+        self.assertIs(canvas.window(), window)
+        self.assertGreaterEqual(page.stack.indexOf(canvas), 0)
+        self.assertIsNone(canvas.scene)
+        window.tabs.setCurrentWidget(page)
+        page.switch_mode(False)
+        self.assertIs(page.stack.currentWidget(), page.empty)
+        self.assertFalse(canvas.isVisible())
+        self.assertFalse(page.strength.isEnabled())
+
+        # 首次读取失败时仍显示欢迎页，后续有效作品沿用同一个画布。
+        page.job = Mock(scene=None, error="读取失败")
+        page.finish_load()
+        self.assertEqual(page.status.text(), "读取失败")
+        self.assertIs(page.stack.currentWidget(), page.empty)
+        camera = dict(width=320, height=180, fx=200, fy=200, cx=160, cy=90,
+                      nearDepth=1., maxPixels=57600)
+        scene = SimpleNamespace(title="测试", camera=camera, points=bytes(40),
+                                strength=50, smoothing=0, detail=0, framing=50)
+        for name in ("首次", "切换"):
+            with self.subTest(name=name):
+                page.job = Mock(scene=scene, path=self.temp / name, original=QImage(), texture=QImage())
+                page.finish_load()
+                self.app.processEvents()
+                self.assertIs(page.canvas, canvas)
+                self.assertIs(canvas.scene, scene)
+                self.assertIs(window.windowHandle(), handle)
+                self.assertEqual(window.winId(), native_id)
+
     def test_preview_controls_fit_and_restore_project_values(self):
         window = self.window
         window.resize(1160, 704)
