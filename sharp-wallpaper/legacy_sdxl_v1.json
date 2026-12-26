@@ -1,0 +1,176 @@
+{
+  "model": {
+    "model_index.json": [
+      690,
+      "308a792b15086bf89807b88729ef80d33d5b8264b14a96b57d2c92b5ab7f5a53"
+    ],
+    "scheduler/scheduler_config.json": [
+      479,
+      "a8e9a8517e8739938ea85819012bad195d41ccb3e11e2501cf196da64099b1f6"
+    ],
+    "text_encoder/config.json": [
+      746,
+      "46ae51fa8bde7817168d97faa0556cc0ac42ec0a7a53248bab4a52f8f5866f13"
+    ],
+    "text_encoder/model.fp16.safetensors": [
+      246144867,
+      "fc83cf401d930147807e7c44021c164bcc5508c9d4cc0ff35f4e354685ca9cd0"
+    ],
+    "text_encoder_2/config.json": [
+      758,
+      "fbcd3aad07a99e28d4c51550bd798903922083527ec69ad026f25699518af82d"
+    ],
+    "text_encoder_2/model.fp16.safetensors": [
+      1389382884,
+      "a8622bd41f8d359df484fdf9de091edb9337a2fd747f0a5c9c320a62e24d1fd3"
+    ],
+    "tokenizer/merges.txt": [
+      524619,
+      "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+    ],
+    "tokenizer/special_tokens_map.json": [
+      472,
+      "c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac"
+    ],
+    "tokenizer/tokenizer_config.json": [
+      737,
+      "19d7b034cb0cc3ce9766c2231373ab8aa8991fc72e2c8f76558bfaae3de0d563"
+    ],
+    "tokenizer/vocab.json": [
+      1059962,
+      "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+    ],
+    "tokenizer_2/merges.txt": [
+      524619,
+      "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+    ],
+    "tokenizer_2/special_tokens_map.json": [
+      460,
+      "f118ab3a983206e4f32583448de6bd6aae4ee21869135cef1f5848a753cdaab6"
+    ],
+    "tokenizer_2/tokenizer_config.json": [
+      725,
+      "c9d23941f76a41cbd50eda9290f57be7828f0a7a677939e9ef181f7e12bd1bdf"
+    ],
+    "tokenizer_2/vocab.json": [
+      1059962,
+      "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+    ],
+    "unet/config.json": [
+      1932,
+      "aaedf41fbcb29d2d8725241413b8525bd97005dea3f86d8056199469032537e9"
+    ],
+    "unet/diffusion_pytorch_model.fp16.safetensors": [
+      5135178560,
+      "6470840731e98cc16713ddf3ac7ee458c9fdbcb881a98c6727cd4a938f227d3f"
+    ],
+    "vae/config.json": [
+      659,
+      "b822341e6125efedebffb8e3f35e7288aab06bb4c49853d50a16964bf104a727"
+    ],
+    "vae/diffusion_pytorch_model.fp16.safetensors": [
+      167335338,
+      "4ad62825e5c8b31eefb77355ba6693785619bf7d669d9b1a6fd9f19dec6d65b3"
+    ]
+  },
+  "lib": {
+    "diffusers-0.35.2-py3-none-any.whl": [
+      4121649,
+      "d50d5e74fdd6dcf55e5c1d304bc52cc7c2659abd1752740d736d7b54078b4db5",
+      "diffusers-0.35.2.dist-info/RECORD",
+      "154e97f079ac65de51924ccf2d9923a7479bebbd6d3a1bb586840f9321d8f6b3"
+    ],
+    "transformers-4.55.4-py3-none-any.whl": [
+      11269659,
+      "df28f3849665faba4af5106f0db4510323277c4bb595055340544f7e59d06458",
+      "transformers-4.55.4.dist-info/RECORD",
+      "a24b47f8fb52923f55645619fce7340085fe472e4a5c7d4854b2275c9ea7d401"
+    ],
+    "accelerate-1.10.1-py3-none-any.whl": [
+      374909,
+      "3621cff60b9a27ce798857ece05e2b9f56fcc71631cfb31ccf71f0359c311f11",
+      "accelerate-1.10.1.dist-info/RECORD",
+      "7bb95289bf030122a5751c013eafed83880347bd51579f6e568effb8e212ff86"
+    ],
+    "huggingface_hub-0.34.4-py3-none-any.whl": [
+      561452,
+      "9b365d781739c93ff90c359844221beef048403f1bc1f1c123c191257c3c890a",
+      "huggingface_hub-0.34.4.dist-info/RECORD",
+      "dbdecfbdab95be74f1609257f53184e028522a97a3b6c5b6bbb1b0f071ef060b"
+    ],
+    "tokenizers-0.21.4-cp39-abi3-win_amd64.whl": [
+      2507568,
+      "475d807a5c3eb72c59ad9b5fcdb254f6e17f53dfcbb9903233b0dfa9c943b597",
+      "tokenizers-0.21.4.dist-info/RECORD",
+      "6f724aaed4473ba4ce926325cd8dc8c5ac3d09ebd23164428a840e5ac4eadef0"
+    ],
+    "regex-2025.7.34-cp312-cp312-win_amd64.whl": [
+      275387,
+      "9a9ab52a466a9b4b91564437b36417b76033e8778e5af8f36be835d8cb370d62",
+      "regex-2025.7.34.dist-info/RECORD",
+      "a5a7fc943850f8ee31036f37bc647140000c485d8b695550ef9e7cdff3f2b603"
+    ],
+    "psutil-7.0.0-cp37-abi3-win_amd64.whl": [
+      244885,
+      "4cf3d4eb1aa9b348dec30105c55cd9b7d4629285735a102beb4441e38db90553",
+      "psutil-7.0.0.dist-info/RECORD",
+      "14d490eb89d61171f658aaed6cc44ac2deaca92b38815835a0b90c01456031a9"
+    ],
+    "requests-2.32.5-py3-none-any.whl": [
+      64738,
+      "2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6",
+      "requests-2.32.5.dist-info/RECORD",
+      "47ba167a94e78212959646abd75e65816c926c2b175854d958d5efae73f510ba"
+    ],
+    "urllib3-2.6.3-py3-none-any.whl": [
+      131584,
+      "bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4",
+      "urllib3-2.6.3.dist-info/RECORD",
+      "e3275f26124409e06313e0611ca50df745ea5edf12fcd908ee5b15e5d3e200b0"
+    ],
+    "charset_normalizer-3.4.3-cp312-cp312-win_amd64.whl": [
+      107543,
+      "86df271bf921c2ee3818f0522e9a5b8092ca2ad8b065ece5d7d9d0e9f4849bcc",
+      "charset_normalizer-3.4.3.dist-info/RECORD",
+      "7ceb7b00fc22c01bfac77b16f48efaa95f72f0a837c2a6103ff298159f0ff4de"
+    ],
+    "idna-3.10-py3-none-any.whl": [
+      70442,
+      "946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3",
+      "idna-3.10.dist-info/RECORD",
+      "df0b52be67fa3a7483fb1274d20d5c2f9870e375b6aeb3089de625291f2d330c"
+    ],
+    "certifi-2025.8.3-py3-none-any.whl": [
+      161216,
+      "f6c12493cfb1b06ba2ff328595af9350c65d6644968e5d3a2ffd78699af217a5",
+      "certifi-2025.8.3.dist-info/RECORD",
+      "b8d54b20cfd13a5b842d5915d83e3633e8a5397cef110ae6ff7b5d70fe6a4fd8"
+    ],
+    "importlib_metadata-8.7.0-py3-none-any.whl": [
+      27656,
+      "e5dd1551894c77868a30651cef00984d50e1002d06942a7101d34870c5f02afd",
+      "importlib_metadata-8.7.0.dist-info/RECORD",
+      "74f01f14aa1ccba9d86a8d5576ff97b330ca5c378454b37201e096cc9a401ed4"
+    ],
+    "zipp-3.23.0-py3-none-any.whl": [
+      10276,
+      "071652d6115ed432f5ce1d34c336c0adfd6a884660d1e9712a256d3d3bd4b14e",
+      "zipp-3.23.0.dist-info/RECORD",
+      "1ddc302037d017911541488f27046df5c0ddcde85c2b7b4eb39565f5b5d5bf6a"
+    ]
+  },
+  "cuda": {
+    "torch-2.8.0%2Bcu128-cp312-cp312-win_amd64.whl": [
+      3461384651,
+      "0ad925202387f4e7314302a1b4f8860fa824357f9b1466d7992bf276370ebcff",
+      "torch-2.8.0+cu128.dist-info/RECORD",
+      "b7c47bd31594c9776e407a9d8789be1e7292f48dcf15f1b116a9cc120a54e0ff"
+    ],
+    "torchvision-0.23.0%2Bcu128-cp312-cp312-win_amd64.whl": [
+      7540039,
+      "20fa9c7362a006776630b00b8a01919fedcf504a202b81358d32c5aef39956fe",
+      "torchvision-0.23.0+cu128.dist-info/RECORD",
+      "93fabf67b49f235c048c7e4ee5cc095a45cc6b436a1d0fbf95bc965388743c2e"
+    ]
+  }
+}

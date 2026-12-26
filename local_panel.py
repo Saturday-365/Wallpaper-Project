@@ -22,13 +22,14 @@ class LocalPanel(ttk.Frame):
         self.output = tk.StringVar(value=str(app_root / 'output' / '本地整理'))
         self.source_note = tk.StringVar(value='选择浏览器下载的图片目录，或直接导入脚本导出的 ZIP。')
         self.repair = tk.BooleanVar(value=True)
+        self.automatic = tk.BooleanVar(value=True)
         self.make_zip = tk.BooleanVar(value=False)
         self.numbers = {key: tk.StringVar(value=str(value)) for key, value in
                         dict(width=22, height=7, right=1, bottom=1).items()}
         self.preview_index = 0
         self.preview_photo = None
         ttk.Label(self, text='本地图片整理', font=('Microsoft YaHei UI', 20, 'bold')).pack(anchor='w')
-        ttk.Label(self, text='右下角区域修复 · 按年份／日期归档 · 原文件保留').pack(anchor='w', pady=(4, 10))
+        ttk.Label(self, text='水印修补 · 按年份／日期归档 · 原文件保留').pack(anchor='w', pady=(4, 10))
         row = ttk.Frame(self)
         row.pack(fill='x')
         ttk.Button(row, text='选择图片文件夹', command=self.pick_folder).pack(side='left')
@@ -39,16 +40,24 @@ class LocalPanel(ttk.Frame):
         ttk.Label(row, text='保存到  ').pack(side='left')
         ttk.Entry(row, textvariable=self.output).pack(side='left', fill='x', expand=True)
         ttk.Button(row, text='选择文件夹', command=self.pick_output).pack(side='left', padx=(8, 0))
-        options = ttk.LabelFrame(self, text='右下角处理范围（占图片宽高的百分比）', padding=10)
+        options = ttk.LabelFrame(self, text='水印修补 · 手动模式按右下角宽高百分比设置', padding=10)
         options.pack(fill='x', pady=8)
         row = ttk.Frame(options)
         row.pack(fill='x')
-        ttk.Checkbutton(row, text='修复选中区域', variable=self.repair).pack(side='left', padx=(0, 14))
+        ttk.Checkbutton(row, text='去水印', variable=self.repair).pack(side='left', padx=(0, 14))
+        self.auto_box = ttk.Checkbutton(row, text='自动识别', variable=self.automatic, command=self.toggle_mode)
+        self.auto_box.pack(side='left', padx=(0, 8))
+        self.spins = []
         for key, label in [('width', '宽'), ('height', '高'), ('right', '右边距'), ('bottom', '下边距')]:
             ttk.Label(row, text=label).pack(side='left')
-            ttk.Spinbox(row, from_=0, to=50, increment=0.5, width=5,
-                        textvariable=self.numbers[key]).pack(side='left', padx=(3, 9))
-        ttk.Label(options, text='红框内全部像素参与修复，请缩小到水印范围。复杂背景可能出现涂抹，修复结果保存为无损 PNG。',
+            spin = ttk.Spinbox(row, from_=0, to=50, increment=0.5, width=5,
+                        textvariable=self.numbers[key])
+            spin.pack(side='left', padx=(3, 9))
+            self.spins.append(spin)
+        self.toggle_mode()
+        self.lama_button = ttk.Button(row, text='下载 / 检查 LaMa', command=self.prepare_lama)
+        self.lama_button.pack(side='right')
+        ttk.Label(options, text='自动模式修补底角白字及阴影，漏检或两侧均检出时保留原图。关闭自动识别可整框修补。优先使用 LaMa，备用 OpenCV Telea。',
                   wraplength=900).pack(anchor='w', pady=(7, 0))
         preview_row = ttk.Frame(self)
         preview_row.pack(fill='x')
@@ -101,11 +110,47 @@ class LocalPanel(ttk.Frame):
         if path:
             self.output.set(path)
 
+    def toggle_mode(self):
+        for spin in self.spins:
+            spin.configure(state="disabled" if self.automatic.get() else "normal")
+
+    def prepare_lama(self):
+        if self.worker and self.worker.is_alive():
+            return
+        if not messagebox.askokcancel("LaMa 水印修补", "检查本机模型，缺少时从 Hugging Face 下载约 93 MB。与空间壁纸工作台共用缓存，是否继续？"):
+            return
+        self.stop.clear()
+        self.busy(True)
+        self.status.set("正在检查 LaMa…")
+        self.worker = threading.Thread(target=self.download_lama, daemon=False)
+        self.worker.start()
+
+    def download_lama(self):
+        spec = engine.lama_model()
+
+        def progress(kind, value):
+            if self.stop.is_set():
+                raise InterruptedError("下载已暂停，可再次点击继续。")
+            text = f"LaMa 下载进度 {value / spec.size:.0%}" if kind == "BYTES" else value
+            self.events.put(("status", text))
+
+        try:
+            path = engine.watermark.local_model()
+            if not path:
+                progress("STAGE", "正在连接模型服务器…")
+                engine.download(spec.cache, spec, progress)
+                path = spec.cache
+            self.events.put(("done", f"LaMa 权重已就绪 · {path}"))
+        except Exception as exc:
+            self.events.put(("done", f"LaMa：{exc}"))
+
     def options(self):
         if not self.output.get().strip():
             raise ValueError('请选择输出目录')
+        manual = self.repair.get() and not self.automatic.get()
+        values = {key: float(value.get()) for key, value in self.numbers.items()} if manual else {}
         opts = engine.Options(repair=self.repair.get(), make_zip=self.make_zip.get(),
-                              **{key: float(value.get()) for key, value in self.numbers.items()})
+                              automatic=self.automatic.get(), **values)
         opts.validate()
         return opts
 
@@ -142,18 +187,19 @@ class LocalPanel(ttk.Frame):
             index = self.preview_index % len(sources)
             source = sources[index]
             original, _, day, _ = engine.load_image(source)
-            result = engine.repair_image(original, options) if options.repair else original.copy()
+            result, method, box = engine.repair_details(original, options)
             before = original.convert('RGB')
-            if options.repair:
-                ImageDraw.Draw(before).rectangle(options.box(before.size), outline='red', width=max(2, before.width // 300))
+            if box:
+                ImageDraw.Draw(before).rectangle(box, outline='red', width=max(2, before.width // 300))
             # 仅在预览中缩放；修复使用完整分辨率。
             before.thumbnail((445, 165))
             result.thumbnail((445, 165))
-            self.events.put(('preview', (before, result, f'{index + 1}/{len(sources)} · {Path(source.name).name} · {day}')))
+            self.events.put(('preview', (before, result, f'{index + 1}/{len(sources)} · {method} · {Path(source.name).name} · {day}')))
         except Exception as exc:
             self.events.put(('done', '预览失败：' + str(exc)))
 
     def busy(self, value):
+        self.lama_button.config(state="disabled" if value else "normal")
         self.run_button.config(state='disabled' if value else 'normal')
         self.preview_button.config(state='disabled' if value else 'normal')
         self.stop_button.config(state='normal' if value else 'disabled')
@@ -193,7 +239,9 @@ class LocalPanel(ttk.Frame):
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == 'log':
+                if kind == 'status':
+                    self.status.set(value)
+                elif kind == 'log':
                     self.log.config(state='normal')
                     self.log.insert('end', value + '\n')
                     self.log.see('end')

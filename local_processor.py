@@ -9,10 +9,17 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import uuid
 import zipfile
 
 from PIL import Image, ImageOps
+
+# 归档器和工作台共用水印识别、推理与下载模块。
+if not getattr(sys, "frozen", False):
+    sys.path.append(str(Path(__file__).resolve().parent / "sharp-wallpaper"))
+import expand_repair as watermark
+from qt_model_worker import download, lama_model
 
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff'}
 MAX_BYTES = 60 * 1024 * 1024
@@ -56,6 +63,7 @@ class Options:
     right: float = 1
     bottom: float = 1
     make_zip: bool = False
+    automatic: bool = True
 
     def validate(self):
         if not (0 < self.width <= 50 and 0 < self.height <= 50
@@ -142,29 +150,33 @@ def load_image(source):
     return image, data, day, origin
 
 
-def repair_image(image, options):
+def repair_details(image, options):
     options.validate()
-    try:
-        import cv2
-        import numpy as np
-    except ImportError as exc:
-        raise ValueError('缺少修复组件，请安装 requirements.txt 中的依赖') from exc
-    rgba = image.convert('RGBA')
-    rgb = np.asarray(rgba.convert('RGB')).copy()
-    x0, y0, x1, y1 = options.box(image.size)
-    # 只对水印附近的小块进行计算，保留区域外的原始像素。
-    pad = 24
-    left, top = max(0, x0 - pad), max(0, y0 - pad)
-    right, bottom = min(image.width, x1 + pad), min(image.height, y1 + pad)
-    patch = rgb[top:bottom, left:right].copy()
-    mask = np.zeros(patch.shape[:2], dtype=np.uint8)
-    mask[y0-top:y1-top, x0-left:x1-left] = 255
-    restored = cv2.inpaint(patch, mask, 3, cv2.INPAINT_TELEA)
-    rgb[y0:y1, x0:x1] = restored[y0-top:y1-top, x0-left:x1-left]
-    result = Image.fromarray(rgb)
-    if 'A' in image.getbands() or 'transparency' in image.info:
-        result.putalpha(rgba.getchannel('A'))
-    return result
+    if not options.repair:
+        return image, "仅整理", None
+    result = image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
+    if options.automatic:
+        found, reason = watermark.locate(image)
+        if not found:
+            return result, reason + "，保留原图", None
+        side, box = found
+        x, y, right, bottom = watermark.corner(image, side)
+        selected = tuple(round(x + n * (right-x) / 480) if i % 2 == 0
+                         else round(y + n * (bottom-y) / 208) for i, n in enumerate(box))
+        method = watermark.repair(result, side, box, False, watermark.local_model())
+        return result, method, selected
+
+    # 手动整框模式保留四周参考像素。
+    x, y, right, bottom = options.box(image.size)
+    bounds = max(0, x-24), max(0, y-24), min(image.width, right+24), min(image.height, bottom+24)
+    mask = Image.new("L", (bounds[2]-bounds[0], bounds[3]-bounds[1]))
+    mask.paste(255, (x-bounds[0], y-bounds[1], right-bounds[0], bottom-bounds[1]))
+    method = watermark.apply_mask(result, bounds, mask, watermark.local_model())
+    return result, method, (x, y, right, bottom)
+
+
+def repair_image(image, options):
+    return repair_details(image, options)[0]
 
 
 def process(paths, output, options=Options(), *, should_stop=lambda: False, notify=lambda text: None):
@@ -185,8 +197,9 @@ def process(paths, output, options=Options(), *, should_stop=lambda: False, noti
         temp = None
         try:
             image, data, day, origin = load_image(source)
-            if options.repair:
-                repaired = repair_image(image, options)
+            repaired, method, box = repair_details(image, options)
+            record.update(repair_method=method, repair_box=box)
+            if box:
                 stream = io.BytesIO()
                 # 修复结果用 PNG 无损保存，避免全图二次 JPEG 压缩。
                 save_args = {'icc_profile': image.info['icc_profile']} if image.info.get('icc_profile') else {}
@@ -223,7 +236,7 @@ def process(paths, output, options=Options(), *, should_stop=lambda: False, noti
             archive_paths.add(target)
             record.update(status=status, date=day, date_source=origin, sha256=digest,
                           output=target.relative_to(output).as_posix())
-            notify(f'[{index}/{len(sources)}] {status}：{source.name} → {day}')
+            notify(f'[{index}/{len(sources)}] {status}：{source.name} → {day} · {method}')
         except Exception as exc:
             report['failed'] += 1
             record.update(status='失败', error=str(exc))

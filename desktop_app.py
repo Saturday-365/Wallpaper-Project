@@ -362,8 +362,9 @@ if __name__ == '__main__':
     if '--smoke-test' in sys.argv:
         # 同时验证 EXE 中的本地修复组件，避免仅窗口能打开而处理不可用。
         from PIL import Image
+        import cv2, onnxruntime
         from local_processor import Options, repair_image
-        assert repair_image(Image.new('RGB', (64, 64), 'white'), Options()).size == (64, 64)
+        assert repair_image(Image.new('RGB', (64, 64), 'white'), Options(automatic=False)).size == (64, 64)
         root.after(1500, root.destroy)
     root.mainloop()
     if '--smoke-test' in sys.argv:

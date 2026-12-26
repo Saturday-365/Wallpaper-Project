@@ -1,15 +1,14 @@
 # Qt 空间壁纸工作台
 
-把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。安装包和便携版都支持在软件内下载模型。[项目首页](../README.md) · [v2.2.2 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v2.2.2)
+把一张 JPG 或 PNG 转成可随鼠标移动产生视差的 Wallpaper Engine 网页壁纸。照片在制作端本地重建，导出的项目可复制到另一台电脑播放。桌面制作界面统一使用 Qt。支持在软件内下载模型。[项目首页](../README.md) · [v2.2.4 下载与更新说明](https://github.com/Saturday-365/Wallpaper-Project/releases/tag/v2.2.4)
 
 ## 安装与升级 Qt 工作台
 
 | 拿到的文件 | 使用方法 |
 | --- | --- |
-| [SharpWallpaper-Qt-2.2.2-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.2.2/SharpWallpaper-Qt-2.2.2-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
-| [SharpWallpaper-Qt-2.2.2-Windows-x64-Lite.zip](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.2.2/SharpWallpaper-Qt-2.2.2-Windows-x64-Lite.zip) | 全部解压到单独目录，双击里面的“空间壁纸工作台.exe”。搬到另一台电脑时复制整个目录。 |
+| [SharpWallpaper-Qt-2.2.4-Windows-x64-Setup.exe](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.2.4/SharpWallpaper-Qt-2.2.4-Windows-x64-Setup.exe) | 在 Windows x64 上运行安装向导，按当前用户安装。完成后从开始菜单打开“空间壁纸工作台”。 |
 
-两种包均自带 Python、Node.js、Qt 和 CPU、DirectML 推理依赖。打开“模型管理”检查本机模型；若尚未安装，点击“下载模型”，校验完成后即可离线制作。播放端只需 Wallpaper Engine 和导出的作品。
+安装版自带 Python、Node.js、Qt 和 CPU、DirectML 推理依赖。打开“模型管理”检查本机模型；若尚未安装，点击“下载模型”，校验完成后即可离线制作。播放端只需 Wallpaper Engine 和导出的作品。
 
 升级前先关闭工作台，再运行新版安装包。默认程序位置为 `%LOCALAPPDATA%\Programs\SharpWallpaperQt`，模型和设置单独存放在 `%LOCALAPPDATA%\SharpWallpaper`。可从 Windows“已安装的应用”卸载程序。使用默认路径时，升级和卸载都会保留下载的模型、导出设置及用户作品。
 
@@ -128,15 +127,25 @@ v2.1.3 新作品使用 SHARP 原生高斯点绘制视差，不再提供轻量视
 
 新版工作台可预览旧作品，预览时会跳过旧版写入的 LaMa 背景点。旧项目自带播放器。从原片重新导出到新目录，就能在 Wallpaper Engine 中使用新版播放器。
 
-## 清理旧版 LaMa 模型
+## 模型与存储管理
 
-在“模型管理 → 旧版模型清理”点击“删除旧版 LaMa 文件…”。软件会列出在 `%LOCALAPPDATA%\\SharpWallpaper\\models` 找到的 LaMa 权重和断点文件，以及当前运行库中手动放置的 `lama.onnx`。确认后会永久删除列出的文件。另存到其他目录的模型文件可从原保存位置手动清理。
+进入“模型管理 → 模型与存储管理 → 扫描历史模型”。扫描只读，逐文件校验大模型需要一些时间。展开组件可以查看文件路径、大小和判定依据。SHARP 用于三维重建，LaMa 可用于水印修补，两者均受保护。
+
+从 v2.2.2 起，GPT 扩图素材导出不再依赖本地 SDXL。工作台识别 %LOCALAPPDATA% 下的 `SharpWallpaper\sdxl\v1` 权重、安装标记及专用推理库。只允许勾选已校验且当前没有功能引用的历史组件。未登记、校验失败、下载未完成或有链接的文件保留待确认。开发目录、外部模型源和共享下载缓存不会被清理。
+
+不同版本可能共用模型目录。若仍要使用旧版本，请保留相关组件。清理前关闭旧工作台，勾选组件并点击“清理选中项”，核对详情后确认。文件会永久删除，不经过回收站。工作台会复核清单并报告结果。显示大小按文件长度统计，实际释放空间可能不同。
+
+### 维护历史模型清单
+
+新增组件时在 `model_storage.py` 的 `catalog` 中登记独立 ID、目录和文件大小、SHA-256，在 `FEATURES` 中登记所有必需和可选引用。同一组件由多个功能引用时共用 ID。停用时保留原清单并填写停用版本和原因，删除对应功能引用。仍有引用或未明确停用的组件不可清理。升级替换权重时为新版本分配独立 ID 和路径。
+
+`legacy_sdxl_v1.json` 的权重、wheel 大小和摘要源于提交 `21891a8` 的 `sdxl_files.json`。运行库另记录旧版解压后的 dist-info/RECORD 路径与 SHA-256，只有清单匹配才按清单校验各文件。新清单需随发布包分发并覆盖跨版本回归测试。
 
 ## GPT 扩图助手
 
 1. 拖入 JPG 或 PNG，选择画布比例和长边。适配原图时，画布最大为 8900 万像素。蓝灰色区域留给 ChatGPT 补景，画布外的部分会裁去。
 2. 拖动照片，靠近画布边框时自动吸附。按住 Alt 可临时取消吸附。横纵滑块可分别调整位置，点加减号微调一个像素，点对应的居中按钮单独对齐。滚轮以指针为中心缩放。横纵坐标按旋转前左上角计量。拖蓝点绕中心旋转，按住 Shift 可吸附至 15° 的倍数。Shift + 滚轮每次微调 0.1°，正值为顺时针。Ctrl+Z 和 Ctrl+Y 可撤销、重做构图。
-3. 工作台检查左右下角的白色水印。仅一侧检出时自动选中，可关闭或调整选区。点“去除水印”可直接预览清理结果，点“恢复原图”可关闭清理。优先用本机 LaMa 清理，缺少权重时使用局部插值。与人物轮廓重叠的水印可能留下修补痕迹。
+3. 工作台检查左右下角的白色水印。仅一侧检出时自动选中，可关闭或调整选区。点“去除水印”可直接预览清理结果，点“恢复原图”可关闭清理。可在“模型管理”下载 LaMa。优先使用已校验的 LaMa，缺少权重或推理失败时使用 OpenCV Telea。水印选区下方显示本次实际算法。与人物轮廓重叠的水印可能留下修补痕迹。
 4. 选择风格和提示词语言，按实际留白分别填写上、下、左、右的补景要求，在“补充要求”填写整体需求。可查看、编辑和复制提示词。修改构图或文案选项后会重新生成提示词。
 5. 点“导出 GPT 扩图素材”，在指定目录生成独立文件夹，包含构图参考图、提示词和构图参数。默认还会导出高清原图。原图为方向校正并按选项清理水印后的全尺寸 PNG。参考图按缩放百分比调整整张画布的像素尺寸，最高 8900 万像素。高清原图和提示词中的目标尺寸独立保留。辅助线仅用于预览。
 6. 点“前往 ChatGPT”打开网页，先上传构图参考图，再上传高清原图，最后粘贴提示词。如果只扩了左右两侧，切换到“仅构图参考图”并重新导出，只上传参考图并使用新提示词。此模式不导出高清原图。也可直接按当前构图逐张复制图片后粘贴，无需先导出。照片由用户手动发送，生成效果和实际分辨率取决于 ChatGPT。
@@ -152,7 +161,7 @@ py -3.12 -m venv output/sharp-qt-env
 $runtime = "output/sharp-runtime"
 py -3.12 -m venv "$runtime/venv"
 git clone --depth 1 https://github.com/apple/ml-sharp.git "$runtime/source/ml-sharp-main"
-& "$runtime/venv/Scripts/python.exe" -m pip install "$runtime/source/ml-sharp-main"
+& "$runtime/venv/Scripts/python.exe" -m pip install "$runtime/source/ml-sharp-main" "opencv-python-headless>=4.10,<5"
 & "$runtime/venv/Scripts/python.exe" -m pip install --no-deps --target "$runtime/directml" onnxruntime-directml==1.23.0 onnx==1.17.0 protobuf==5.29.5
 .\sharp-wallpaper\start-qt.cmd
 ```
@@ -190,7 +199,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 
 导出格式可选 `folder` 或 `zip`。使用 `--name "我的壁纸"` 可指定作品名称，省略时使用照片名称。省略 `--crop` 会使用全图。`--quality` 支持 `720p`、`1080p`（默认）、`1440p`、`4k`、`original`。
 
-### 构建 Qt 安装包和便携 ZIP
+### 构建 Qt 安装包
 
 在 Windows x64 打包机配置好上文的 SHARP 环境和 Qt 环境后，安装 Inno Setup 6（推荐 6.7.3）。打包脚本从 PATH 或默认安装目录查找 `ISCC.exe`，自定义位置可通过环境变量 `ISCC` 指定。在仓库根目录执行：
 
@@ -198,7 +207,7 @@ $env:SHARP_WALLPAPER_MODEL = "$env:LOCALAPPDATA\SharpWallpaper\models\sharp_2572
 .\output\sharp-runtime\venv\Scripts\python.exe sharp-wallpaper/build-qt-release.py
 ```
 
-脚本将运行库、Windows Qt 平台插件和应用源码组装到同一个临时发布目录，再生成安装包和 ZIP 到 `dist`。两者均按需下载模型。新版 ZIP 完整性和安装程序文件头检查通过、两个文件均放入 `dist` 后，构建脚本会清理该目录顶层严格匹配工作台命名的低版本安装包和便携包。需要留档时请先移入子目录。模型、设置、作品和其他文件不在清理范围内。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。
+脚本组装运行库、Windows Qt 插件和应用源码，验证依赖后在 `dist` 生成安装程序。发布只提供 EXE。安装包检查通过后会清理输出目录顶层匹配工作台命名的旧版构建包，需要留档时请先移入子目录。首次构建会缓存嵌入式 Python、安装向导中文翻译和依赖许可文件。新版本使用同一安装标识，并通过 `--version` 同步设置安装包、启动器和产物文件名的版本。
 
 ## 庭院研究样片
 

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import numpy as np
@@ -26,7 +27,7 @@ class LocalProcessorTests(unittest.TestCase):
 
     def test_repair_changes_mask_only_and_preserves_alpha(self):
         image = Image.new('RGBA', (160, 100), (80, 120, 170, 200))
-        options = Options(width=20, height=10, right=2, bottom=2)
+        options = Options(automatic=False, width=20, height=10, right=2, bottom=2)
         x0, y0, x1, y1 = options.box(image.size)
         for x in range(x0, x1):
             for y in range(y0, y1):
@@ -39,6 +40,56 @@ class LocalProcessorTests(unittest.TestCase):
         np.testing.assert_array_equal(before[:, :, 3], after[:, :, 3])
         self.assertLess(after[y0:y1, x0:x1, :3].mean(), 200)
         self.assertEqual(result.size, image.size)
+
+    @staticmethod
+    def marked(sides):
+        image = Image.new("RGB", (1600, 1600), (40, 80, 120))
+        for left in sides:
+            for x in range(left + 135, left + 415, 11):
+                image.paste("white", (x, 1534, x + 5, 1560))
+        return image
+
+    def test_automatic_mask_and_fallback(self):
+        from local_processor import repair_details, watermark
+        for left in (0, 1120):
+            photo = self.marked([left])
+            with patch.object(watermark, "local_model", return_value=None):
+                repaired, method, box = repair_details(photo, Options())
+            self.assertEqual(method, "OpenCV Telea")
+            self.assertLessEqual(box[0], left + 135)
+            self.assertEqual(repaired.getpixel((left + 135, 1540)), (40, 80, 120))
+            self.assertEqual(repaired.getpixel((left + 10, 1510)), photo.getpixel((left + 10, 1510)))
+            with patch.object(watermark, "local_model", return_value=Path("test.onnx")), \
+                    patch.object(watermark, "model_patch", side_effect=RuntimeError):
+                self.assertIn("Telea", repair_details(photo, Options())[1])
+
+    def test_batch_reports_used_method_and_keeps_pixels_outside_mask(self):
+        from local_processor import watermark
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = self.marked([1120])
+            path = root / "marked.png"
+            original.save(path)
+            logs = []
+            with patch.object(watermark, "local_model", return_value=Path("test.onnx")), \
+                    patch.object(watermark, "model_patch", return_value=Image.new("RGB", (480, 208), "red")):
+                record = process([path], root / "out", notify=logs.append)["records"][0]
+            self.assertEqual(record["repair_method"], "LaMa")
+            self.assertTrue(any("LaMa" in line for line in logs))
+            with Image.open(root / "out" / record["output"]) as repaired:
+                self.assertEqual(repaired.getpixel((1255, 1540)), (255, 0, 0))
+                self.assertEqual(repaired.getpixel((1255, 1524)), original.getpixel((1255, 1524)))
+
+    def test_ambiguous_or_missing_preserves_original_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for index, sides in enumerate(([], [0, 1120])):
+                path = root / f"sample{index}.png"
+                self.marked(sides).save(path)
+                record = process([path], root / "out", Options())["records"][0]
+                self.assertIsNone(record["repair_box"])
+                self.assertIn("保留原图", record["repair_method"])
+                self.assertEqual((root / "out" / record["output"]).read_bytes(), path.read_bytes())
 
     def test_folder_repeat_no_overwrite_and_unknown_date(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -80,7 +131,7 @@ class LocalProcessorTests(unittest.TestCase):
             root = Path(tmp)
             first = self.make_image(root / 'a' / '2026-11-18.jpg', 'blue')
             second = self.make_image(root / 'b' / first.name, 'red')
-            report = process([first, second], root / 'out', Options())
+            report = process([first, second], root / 'out', Options(automatic=False))
             self.assertEqual(report['saved'], 2)
             self.assertEqual(len(list((root / 'out').rglob('*.png'))), 2)
             with Image.open(root / 'out' / report['records'][0]['output']) as image:

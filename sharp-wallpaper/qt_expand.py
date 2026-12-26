@@ -354,6 +354,10 @@ class ExpandPage(QWidget):
         row.addWidget(self.mark_edit)
         row.addWidget(self.remove_mark)
         body.addLayout(row)
+        self.repair_info = QLabel()
+        self.repair_info.setWordWrap(True)
+        self.repair_info.setObjectName("muted")
+        body.addWidget(self.repair_info)
         self.mark.currentIndexChanged.connect(self.reset_repair)
         row = QHBoxLayout()
         row.addWidget(QLabel("旋转"))
@@ -508,6 +512,7 @@ class ExpandPage(QWidget):
             return
         self.source = Path(path).resolve()
         self.source_stamp = (info.st_size, info.st_mtime_ns)
+        self.repair_info.clear()
         self.original_preview = photo
         self.clean_path = None
         self.output = None
@@ -564,6 +569,7 @@ class ExpandPage(QWidget):
         dialog.deleteLater()
 
     def reset_repair(self):
+        self.repair_info.clear()
         self.clean_path = None
         self.canvas.photo = self.original_preview
         self.refresh()
@@ -811,6 +817,10 @@ class ExpandPage(QWidget):
                     single=self.mode.currentData(), directions=self.directions,
                     preset=self.preset.currentData(), notes=self.notes.toPlainText(), prompt=self.prompt(),
                     action=action, clean_path=str(self.clean_path) if self.clean_path else None)
+        if not self.clean_path:
+            self.repair_info.clear()
+        else:
+            data["repair_method"] = self.repair_info.text().removeprefix("本次修补：")
         self.action = action
         self.result_path = None
         self.set_busy(True)
@@ -826,6 +836,8 @@ class ExpandPage(QWidget):
             kind, _, value = bytes(self.process.readLine()).decode("utf8", "replace").strip().partition("\t")
             if kind == "STAGE":
                 self.status.setText(value)
+            elif kind == "REPAIR":
+                self.repair_info.setText("本次修补：" + value)
             elif kind == "RESULT":
                 self.result_path = Path(value)
 

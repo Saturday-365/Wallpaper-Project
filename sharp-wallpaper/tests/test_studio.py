@@ -25,7 +25,7 @@ class StudioTest(unittest.TestCase):
 
     def setUp(self):
         self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        with patch.object(studio, "USER_DATA", self.temp), patch.object(studio.ModelPage, "start"):
+        with patch.object(studio, "USER_DATA", self.temp), patch.object(pages.ModelDownload, "start"):
             self.window = studio.Studio()
         self.addCleanup(self.window.close)
         self.window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -85,30 +85,20 @@ class StudioTest(unittest.TestCase):
         window.models.idle()
         self.assertEqual(window.model_status.text(), "SHARP 已就绪")
 
-    def test_legacy_cleanup_requires_confirmation_and_keeps_other_files(self):
-        data = self.temp / "appdata"
-        runtime = self.temp / "runtime"
-        weights = data / "models"
-        weights.mkdir(parents=True)
-        runtime.mkdir()
-        legacy = [weights / "inpainting_lama_2025jan.onnx",
-                  weights / "inpainting_lama_2025jan.onnx.part", runtime / "lama.onnx"]
-        keep = [weights / "sharp.pt", runtime / "custom.onnx", self.temp / "lama.onnx"]
-        for file in legacy + keep:
-            file.write_bytes(b"test")
-        button = self.window.models.cleanup_lama
-        with (patch.object(pages, "USER_DATA", data), patch.object(pages, "RUNTIME", runtime),
-              patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as confirm,
-              patch.object(QMessageBox, "information") as done):
-            button.click()
-            self.assertTrue(all(path.is_file() for path in legacy + keep))
-            self.assertTrue(all(str(path) in confirm.call_args.args[2] for path in legacy))
-            done.assert_not_called()
-            confirm.return_value = QMessageBox.StandardButton.Yes
-            button.click()
-            self.assertFalse(any(path.exists() for path in legacy))
-            self.assertTrue(all(path.is_file() for path in keep))
-            done.assert_called_once()
+    def test_optional_download_independent_from_sharp(self):
+        models = self.window.models
+        models.model = self.temp / "sharp.pt"
+        with patch.object(models.lama.job, "start") as start:
+            models.lama.action.click()
+            self.assertEqual(start.call_args.args[1][-2:], ["download", "lama"])
+            self.assertEqual(models.model, self.temp / "sharp.pt")
+            self.assertEqual(models.lama.spec.cache.name, "inpainting_lama_2025jan.onnx")
+
+    def test_storage_opens_preview_only(self):
+        with patch.object(pages, "StorageDialog") as dialog:
+            self.window.models.storage.click()
+            dialog.assert_called_once_with(self.window.models, pages.USER_DATA, pages.RUNTIME)
+            dialog.return_value.exec.assert_called_once()
 
     def test_navigation_fits_and_expansion_keeps_crop(self):
         window = self.window

@@ -179,7 +179,8 @@ def export_materials(path, folder, data):
         from expand_repair import local_model, repair
         side, box, solid = data["watermark"]
         report("STAGE", "正在清理原片水印…")
-        repair(photo, side, tuple(box), solid, local_model())
+        data["repair_method"] = repair(photo, side, tuple(box), solid, local_model())
+        report("REPAIR", data["repair_method"])
     action = data.get("action", "export")
     if action in ("preview", "original"):
         target = folder / ("preview.png" if action == "preview" else ORIGINAL)

@@ -40,6 +40,19 @@ class ModelResumeTest(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.data)
         self.assertFalse(self.part.exists())
 
+    def test_lama_resumes_in_shared_cache(self):
+        from dataclasses import replace
+        spec = replace(worker.lama_model(), cache=self.target, size=len(self.data),
+                       digest=hashlib.sha256(self.data).hexdigest())
+        self.part.write_bytes(self.data[:5])
+        fetch = self.response(self.data[5:], 206, f"bytes 5-{len(self.data)-1}/{len(self.data)}")
+        events = []
+        worker.download(spec.cache, spec, lambda kind, text: events.append((kind, text)))
+        self.assertEqual(fetch.call_args.args[0].full_url, spec.url)
+        self.assertEqual(fetch.call_args.args[0].get_header("Range"), "bytes=5-")
+        self.assertIn(("BYTES", len(self.data)), events)
+        self.assertTrue(worker.verified(self.target, spec))
+
     def test_bad_range_preserves_prefix(self):
         self.part.write_bytes(self.data[:5])
         self.response(self.data[5:], 206, "bytes 0-13/19")

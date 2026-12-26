@@ -24,6 +24,7 @@ if __name__ == '__main__':
     run('-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v')
     # 将可执行文件与源码分开存放。
     run('-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed',
+        '--paths', str(ROOT / 'sharp-wallpaper'), '--collect-binaries', 'onnxruntime',
         '--name', 'WeiboPhotoArchiver', '--distpath', str(ROOT / 'dist'),
         '--workpath', str(ROOT / 'build' / 'desktop'), '--specpath', str(ROOT / 'build'),
         str(ROOT / 'desktop_app.py'))

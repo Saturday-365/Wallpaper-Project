@@ -32,15 +32,33 @@ def sharp_model():
     return Model(URL, SIZE, DIGEST, CACHED, "sharp.pt", "SHARP_WALLPAPER_MODEL")
 
 
+def lama_model():
+    name = "inpainting_lama_2025jan.onnx"
+    return Model("https://huggingface.co/opencv/inpainting_lama/resolve/"
+                 "aee6d22f0a13e5e35af1c9a1c3afd62841fc6f3f/" + name,
+                 92591623, "7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2",
+                 USER_DATA / "models" / name, "lama.onnx", "SHARP_LAMA_MODEL")
+
+
+def candidates(model):
+    override = os.environ.get(model.variable)
+    paths = ([Path(override)] if override else []) + [RUNTIME / model.local, model.cache]
+    return dict.fromkeys(paths)
+
+
 def verified(path, model=None):
     model = model or sharp_model()
     if not path.is_file() or path.stat().st_size != model.size:
         return False
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == model.digest
+        digest = hashlib.sha256()
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+        return digest.hexdigest() == model.digest
 
 
-def receive(part, model):
+def receive(part, model, notify=None):
+    notify = notify or report
     start = part.stat().st_size if part.exists() else 0
     if start > model.size:
         part.unlink()
@@ -69,13 +87,13 @@ def receive(part, model):
                 output.write(chunk)
                 now = time.monotonic()
                 if now - last_update >= 0.2 or total == model.size:
-                    report("BYTES", total)
+                    notify("BYTES", total)
                     last_update = now
         if total != model.size:
             raise IOError("连接提前结束，可继续下载。")
 
 
-def download(target, model=None):
+def download(target, model=None, notify=None):
     import msvcrt
     model = model or sharp_model()
 
@@ -94,8 +112,8 @@ def download(target, model=None):
         if verified(target, model):
             return
         part = Path(str(target) + ".part")
-        receive(part, model)
-        report("STAGE", "正在校验 SHA-256…")
+        receive(part, model, notify)
+        (notify or report)("STAGE", "正在校验 SHA-256…")
         if not verified(part, model):
             part.unlink()
             raise ValueError("模型 SHA-256 校验失败，请重新下载。")
@@ -103,10 +121,8 @@ def download(target, model=None):
 
 
 def check(model):
-    override = os.environ.get(model.variable)
-    paths = ([Path(override)] if override else []) + [RUNTIME / model.local, model.cache]
     invalid = False
-    for path in dict.fromkeys(paths):
+    for path in candidates(model):
         if verified(path, model):
             report("READY", path.resolve())
             return
@@ -122,7 +138,9 @@ def check(model):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
-        model = sharp_model()
+        model = lama_model() if args[1:] == ["lama"] else sharp_model()
+        if args[1:] == ["lama"]:
+            args = args[:1]
         if args == ["check"]:
             check(model)
         elif args == ["download"]:

@@ -1,4 +1,4 @@
-"""从同一份 Qt 工作台程序目录生成按需下载版 ZIP 和 Inno Setup 安装包。"""
+"""默认构建 Qt 工作台的 Windows 安装程序。"""
 
 import argparse
 import hashlib
@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.2.2"
+VERSION = "2.2.4"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -74,7 +74,8 @@ def add_qt(payload):
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
     for name in ("qt_prototype.py", "qt_design.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "sharp_device.py",
-                 "expand_repair.py", "qt_clipboard.py"):
+                 "expand_repair.py", "qt_clipboard.py", "qt_model_storage.py", "model_storage.py",
+                 "legacy_sdxl_v1.json"):
         shutil.copyfile(APP / name, payload / name)
 
 
@@ -125,7 +126,7 @@ def build(version, portable_only=False):
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
             "SHARP 用于空间重建。可在制作页点“扩展原图”，在预览页拖入项目文件夹或 ZIP。\n"
             "在 GPT 扩图页导出素材，先向 ChatGPT 上传构图参考图，双图模式再上传高清原图，最后粘贴提示词。\n"
-            "分层视差默认上限 30 帧/秒，支持 15、24、30、60。可在“模型管理 → 旧版模型清理”删除旧版 LaMa 文件。\n"
+            "分层视差默认上限 30 帧/秒，支持 15、24、30、60。可在“模型管理 → 模型与存储管理”扫描并清理停用的历史组件。\n"
             "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
             "Qt、PySide6、Shiboken 使用动态链接；许可文本位于 runtime/licenses，组件版本见包内元数据。\n"
@@ -136,30 +137,27 @@ def build(version, portable_only=False):
         system = Path(os.environ["WINDIR"])
         clean_env = {**os.environ, "PATH": os.pathsep.join(map(str, (system / "System32", system)))}
         subprocess.run([payload / "runtime/python/python.exe", "-B", "-X", "utf8", "-c",
-                        "from qt_prototype import Studio; from export_wallpaper import RUNTIME; import sys, torch; "
+                        "from qt_prototype import Studio; from export_wallpaper import RUNTIME; import sys, torch, cv2; "
                         "sys.path.insert(0, str(RUNTIME / 'directml')); import onnx, onnxruntime, sharp_device"],
                        cwd=stage, env=clean_env, check=True)
         prefix = f"SharpWallpaper-Qt-{version}-Windows-x64"
-        portable = stage / f"{prefix}-Lite.zip"
-        installer = stage / f"{prefix}-Setup.exe"
-        print("正在生成便携 ZIP…", flush=True)
-        zip_payload(payload, portable)
-        with ZipFile(portable) as archive:
-            if LAUNCHER not in archive.namelist() or archive.testzip():
-                raise ValueError("便携包校验失败，已保留旧版。")
-        artifacts = [portable]
-        if not portable_only:
+        if portable_only:
+            artifact = stage / f"{prefix}-Lite.zip"
+            zip_payload(payload, artifact)
+            with ZipFile(artifact) as archive:
+                if LAUNCHER not in archive.namelist() or archive.testzip():
+                    raise ValueError("便携包校验失败，已保留旧版。")
+        else:
+            artifact = stage / f"{prefix}-Setup.exe"
             print("正在编译 Inno Setup 安装包…", flush=True)
             subprocess.run([iscc, "/Q", f"/DAppVersion={version}", f"/DPayload={payload}",
                             f"/DOutputPath={stage}", f"/DChineseMessages={messages}", PACKAGE / "workbench.iss"], check=True)
-            with installer.open("rb") as setup:
+            with artifact.open("rb") as setup:
                 if setup.read(2) != b"MZ":
                     raise ValueError("安装包校验失败，已保留旧版。")
-            artifacts.append(installer)
-        for artifact in artifacts:
-            artifact.replace(DIST / artifact.name)
-            print(DIST / artifact.name, flush=True)
-    # 只有完整发布的两个包都已替换时才清理历史产物。
+        artifact.replace(DIST / artifact.name)
+        print(DIST / artifact.name, flush=True)
+    # 发布默认仅生成安装版，手动生成的便携包仅供本地测试。
     if not portable_only:
         remove_old_packages(DIST, version)
 
@@ -167,6 +165,6 @@ def build(version, portable_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=VERSION, help="安装包、启动器及 ZIP 共用的产品版本号")
-    parser.add_argument("--portable-only", action="store_true", help="只生成便携 ZIP，保留既有安装包")
+    parser.add_argument("--portable-only", action="store_true", help="仅供本地测试，生成便携 ZIP")
     args = parser.parse_args()
     build(args.version, args.portable_only)
