@@ -12,13 +12,15 @@ from PySide6.QtOpenGL import (
 )
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
-    QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QPushButton, QSlider, QStackedLayout,
+    QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QStackedLayout,
     QVBoxLayout, QWidget,
 )
 
 from export_wallpaper import APP_DIR
 from preview_scene import load_scene
-from qt_design import CANVAS, ChoiceBox, Inspector, paint_welcome, surround
+from qt_design import (
+    Status, Button, Slider, CANVAS, ChoiceBox, Inspector, paint_welcome, surround,
+)
 
 
 PREVIEW_RATIOS = ((16, 9), (16, 10), (4, 3), (5, 4), (3, 2), (21, 9), (32, 9),
@@ -401,7 +403,7 @@ class SceneCanvas(QOpenGLWidget):
         gl.glDrawArraysInstanced(0x0005, 0, 4, len(self.scene.points) // 40)
 
 
-class EmptyPreview(QPushButton):
+class EmptyPreview(Button):
     def __init__(self):
         super().__init__("点击选择已导出的壁纸")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -446,7 +448,7 @@ class PreviewPage(QWidget):
         header.addWidget(self.aspect)
         header.addSpacing(12)
         self.framing_label = QLabel("显示区域")
-        self.framing = QSlider(Qt.Orientation.Horizontal)
+        self.framing = Slider(Qt.Orientation.Horizontal)
         self.framing.setAccessibleName("显示区域")
         self.framing.setRange(0, 100)
         self.framing.setValue(50)
@@ -456,7 +458,7 @@ class PreviewPage(QWidget):
         self.framing_value = QLabel("50%")
         self.framing_value.setFixedWidth(self.framing_value.fontMetrics().horizontalAdvance("100%") + 12)
         self.framing_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.center = QPushButton("居中")
+        self.center = Button("居中")
         self.center.clicked.connect(lambda: self.framing.setValue(50))
         for widget in (self.framing_label, self.framing, self.framing_value, self.center):
             header.addWidget(widget)
@@ -487,9 +489,9 @@ class PreviewPage(QWidget):
         section = QLabel("选择作品")
         section.setObjectName("section")
         controls.addWidget(section)
-        self.file = QPushButton("选择项目文件或 ZIP…")
-        self.folder = QPushButton("选择项目文件夹…")
-        self.last = QPushButton("预览上次导出")
+        self.file = Button("选择项目文件或 ZIP…")
+        self.folder = Button("选择项目文件夹…")
+        self.last = Button("预览上次导出")
         self.file.setObjectName("soft")
         self.file.clicked.connect(self.pick_file)
         self.folder.clicked.connect(self.pick_folder)
@@ -506,8 +508,8 @@ class PreviewPage(QWidget):
         controls.addWidget(self.details)
         controls.addSpacing(6)
         modes = QHBoxLayout()
-        self.motion = QPushButton("分层视差")
-        self.static = QPushButton("静态原图")
+        self.motion = Button("分层视差")
+        self.static = Button("静态原图")
         self.modes = QButtonGroup(self)
         for button in (self.motion, self.static):
             button.setCheckable(True)
@@ -531,7 +533,7 @@ class PreviewPage(QWidget):
             row.addStretch()
             row.addWidget(value)
             controls.addLayout(row)
-            slider = QSlider(Qt.Orientation.Horizontal)
+            slider = Slider(Qt.Orientation.Horizontal)
             slider.setAccessibleName(title)
             slider.setRange(0, 100)
             slider.valueChanged.connect(change)
@@ -544,16 +546,13 @@ class PreviewPage(QWidget):
         self.smoothing.setToolTip("数值越高，画面越柔和。与原图纹理同时设为 0 可对照旧版效果。")
         self.detail_label, self.detail = parameter("原图纹理", self.adjust_detail)
         self.detail.setToolTip("保留原片细节，减弱平坦区域的颗粒和轮廓重影。设为 0 可关闭原图纹理。")
-        self.restore = QPushButton("恢复作品参数")
+        self.restore = Button("恢复作品参数")
         self.restore.setToolTip("恢复文件中的视差、颗粒抑制、原图纹理与显示区域。")
         self.restore.clicked.connect(self.restore_parameters)
         panel.layout().addWidget(self.restore)
         self.set_motion_controls(False)
         controls.addStretch()
-        self.status = QLabel("移动预览区域内的鼠标可查看视差效果。")
-        self.status.setWordWrap(True)
-        self.status.setObjectName("muted")
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status = Status("移动预览区域内的鼠标可查看视差效果。")
         layout.addWidget(self.status)
         self.set_latest(None)
 
@@ -602,7 +601,7 @@ class PreviewPage(QWidget):
         self.job.finished.connect(self.finish_load)
         for button in (self.file, self.folder, self.last, self.empty):
             button.setEnabled(False)
-        self.status.setText("正在读取空间场景…")
+        self.status.setText("正在读取空间场景…", "busy")
         self.job.start()
 
     def finish_load(self):
@@ -618,7 +617,7 @@ class PreviewPage(QWidget):
             self.open_project(self.latest)
             return
         if job.scene is None:
-            self.status.setText(job.error)
+            self.status.setText(job.error, "danger")
             return
         self.loaded = job.path
         scene = job.scene
@@ -636,7 +635,7 @@ class PreviewPage(QWidget):
                              f"画布上限　{camera['maxPixels']:,} 像素\n高斯点数　{len(scene.points) // 40:,}")
         self.set_motion_controls(True)
         self.restore_parameters()
-        self.status.setText(f"当前作品　{self.loaded}")
+        self.status.setText(f"当前作品　{self.loaded}", "success")
         QTimer.singleShot(0, self.check_context)
 
     def restore_parameters(self):

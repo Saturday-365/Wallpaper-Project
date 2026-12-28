@@ -3,19 +3,24 @@
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageOps
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSize, QStandardPaths, Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap, QShortcut
+from PIL import Image
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSignalBlocker, QStandardPaths, Qt
+from PySide6.QtGui import QColor, QIcon, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QProgressBar, QPushButton,
-    QTabWidget, QVBoxLayout, QWidget,
+    QMainWindow, QMessageBox, QProgressBar,
+    QVBoxLayout, QWidget,
 )
 
 from export_wallpaper import APP_DIR, RUNTIME, USER_DATA, wallpaper_title
 from qt_crop_view import CropView
 from qt_expand import ExpandPage
-from qt_design import ACCENT, STYLE, SURFACE, Backdrop, ChoiceBox, Inspector, PathEdit, symbol
+from qt_shell import Rail, Workspace
+from qt_watermark import WatermarkPage
+from qt_photo import PhotoReader, load_photo
+from qt_design import (
+    Status, PhotoLabel, Button, Disclosure, ACCENT, TONES, style, SURFACE, Backdrop, ChoiceBox, Inspector, PathEdit, symbol,
+)
 from qt_workspace_pages import GuidePage, ModelPage
 from qt_wallpaper_preview import PreviewPage
 
@@ -26,28 +31,8 @@ QUALITIES = {"720p": 1280*720, "1080p": 1920*1080, "1440p": 2560*1440,
              "4k": 3840*2160, "original": None}
 
 
-def load_preview(path, corners=None):
-    # 预览与后端使用同一套 EXIF 方向约定。只将缩略图送往 Qt 画布。
-    with Image.open(path) as src:
-        if src.format not in {"JPEG", "PNG"}:
-            raise ValueError("请选择 JPG 或 PNG 照片。")
-        upright = ImageOps.exif_transpose(src)
-        width, height = upright.size
-        if corners is not None and min(width, height) >= 128:
-            from expand_repair import corner
-            for side in ("left", "right"):
-                patch = upright.crop(corner(upright, side))
-                corners[side] = patch.resize((480, 208), Image.Resampling.LANCZOS).convert("RGB")
-        upright.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-        rgba = upright.convert("RGBA")
-        rgb = Image.new("RGB", rgba.size, "white")
-        rgb.paste(rgba, mask=rgba.getchannel("A"))
-        image = QImage(rgb.tobytes(), rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888)
-        return QPixmap.fromImage(image), width, height
-
-
 def apply_workbench_theme(app):
-    app.setWindowIcon(QIcon(str(APP_DIR / "workbench.ico")))
+    app.setWindowIcon(QIcon(str(APP_DIR / "workbench-blue.ico")))
     # 弹层窗口和列表委托也读取调色板，确保文字与所在表面使用同一套颜色。
     app.setStyle("Fusion")
     palette = app.style().standardPalette()
@@ -74,6 +59,8 @@ class Studio(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("空间壁纸工作台")
+        # 允许一次拖窄到图标模式，避免宽导航和带文字按钮的旧尺寸提示阻挡缩窗。
+        self.setMinimumWidth(760)
         available = self.screen().availableGeometry()
         self.resize(min(1160, available.width() - 32), min(780, available.height() - 64))
         self.photo = self.result = None
@@ -86,59 +73,52 @@ class Studio(QMainWindow):
         self.process.errorOccurred.connect(self.process_error)
         root = QWidget()
         root.setObjectName("root")
-        self.tabs = QTabWidget()
+        self.reader = None
+        self.asset = None
+        self.photo_preview = None
+        self.dark = False
+        self.reduced_motion = self.settings.value("appearance/reduced_motion", False, type=bool)
+        self.opaque = self.settings.value("appearance/opaque", False, type=bool)
+        self.tabs = Workspace(self)
         shell = Backdrop()
-        frame = QVBoxLayout(shell)
-        frame.setContentsMargins(0, 14, 0, 0)
+        frame = QHBoxLayout(shell)
+        frame.setContentsMargins(12, 12, 0, 12)
+        frame.setSpacing(0)
         frame.addWidget(self.tabs)
         self.setCentralWidget(shell)
-        self.tabs.tabBar().setExpanding(False)
-        self.tabs.addTab(root, "制作壁纸")
+        self.tabs.addTab(root, "壁纸制作")
         self.preview = PreviewPage()
         self.tabs.addTab(self.preview, "壁纸预览")
         self.models = ModelPage()
         self.guide = GuidePage()
         self.tabs.addTab(self.models, "模型管理")
         self.tabs.addTab(self.guide, "导入指南")
-        self.setStyleSheet(STYLE)
-        brand = QWidget()
-        mark = QHBoxLayout(brand)
-        mark.setContentsMargins(22, 0, 0, 0)
-        logo = QLabel()
-        logo.setPixmap(self.windowIcon().pixmap(QSize(30, 30), self.devicePixelRatioF()))
-        mark.addWidget(logo)
-        self.brand_name = label("空间壁纸工作台", "section")
-        mark.addWidget(self.brand_name)
-        self.tabs.setCornerWidget(brand, Qt.Corner.TopLeftCorner)
-        self.model_status = QPushButton("正在检查模型…")
+        self.model_status = Button("正在检查模型…")
         self.model_status.setObjectName("badge")
         self.model_status.clicked.connect(lambda: self.tabs.setCurrentWidget(self.models))
         self.models.status_changed.connect(self.refresh_models)
         self.refresh_models()
-        badge = QWidget()
-        badge_layout = QHBoxLayout(badge)
-        badge_layout.setContentsMargins(0, 0, 22, 0)
-        badge_layout.addWidget(self.model_status)
-        self.tabs.setCornerWidget(badge, Qt.Corner.TopRightCorner)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(22, 16, 22, 18)
+        layout.setContentsMargins(22, 16, 22, 9)
         layout.setSpacing(14)
         header = QHBoxLayout()
-        header.addWidget(label("制作壁纸", "heading"))
-        header.addStretch()
-        self.choose = QPushButton("选择照片…")
+        header.addWidget(label("壁纸制作", "heading"))
+        self.filename = PhotoLabel()
+        header.addWidget(self.filename, 1)
+        self.choose = Button("选择照片…")
         self.choose.setObjectName("soft")
         self.choose.clicked.connect(self.pick_photo)
         self.choose.setIcon(symbol("photo", "#0759ba"))
-        header.addWidget(self.choose)
-        self.open_result = QPushButton("打开导出位置")
+        self.open_result = Button("打开导出位置")
         self.open_result.clicked.connect(self.guide.open_export)
         self.open_result.setEnabled(False)
         self.open_result.setIcon(symbol("folder"))
         header.addWidget(self.open_result)
-        projects = QPushButton("打开 myprojects")
+        projects = Button("项目目录")
+        projects.setToolTip("打开 Wallpaper Engine 的 myprojects 文件夹")
         projects.clicked.connect(self.guide.open_projects)
         header.addWidget(projects)
+        header.addWidget(self.choose)
         layout.addLayout(header)
         body = QHBoxLayout()
         body.setSpacing(16)
@@ -148,23 +128,44 @@ class Studio(QMainWindow):
         self.view = CropView()
         self.view.setMinimumSize(285, 215)
         self.view.choose_photo.connect(self.pick_photo)
-        self.view.dropped_photo.connect(self.open_photo)
+        self.view.dropped_photo.connect(lambda path: self.import_photo(self, path))
         editor.addWidget(self.view, 1)
         toolbar = QHBoxLayout()
-        self.filename = label("照片预览", "section")
-        self.filename.setTextFormat(Qt.TextFormat.PlainText)
-        toolbar.addWidget(self.filename, 1)
-        self.fit = QPushButton("适应窗口")
+        toolbar.setSpacing(6)
+        self.undo = Button()
+        self.redo = Button()
+        self.crop_history = []
+        self.crop_index = -1
+        for button, name, key, delta in ((self.undo, "撤销裁切", "Ctrl+Z", -1),
+                                         (self.redo, "重做裁切", "Ctrl+Y", 1)):
+            button.setAccessibleName(name)
+            button.setToolTip(f"{name}  {key}")
+            button.setFixedWidth(32)
+            button.setObjectName("stepper")
+            button.clicked.connect(lambda checked=False, step=delta: self.crop_step(step))
+            button.hide()
+            toolbar.addWidget(button)
+        toolbar.addStretch()
+        for key, delta in (("Ctrl+Z", -1), ("Ctrl+Y", 1), ("Ctrl+Shift+Z", 1)):
+            shortcut = QShortcut(key, root)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda step=delta: self.crop_step(step))
+        self.fit = Button("适应窗口")
         self.fit.clicked.connect(self.view.fit_photo)
-        self.to_expand = QPushButton("扩展原图")
-        self.to_expand.setToolTip("使用未裁切的照片准备 GPT 扩图素材，保留制作页的选区。")
-        self.to_expand.setIcon(symbol("expand"))
+        self.to_expand = Button("GPT 扩图")
+        self.to_expand.setToolTip("在 GPT 扩图中打开完整照片")
         self.to_expand.clicked.connect(self.expand_original)
         self.to_expand.hide()
+        self.to_watermark = Button("去除水印")
+        self.to_watermark.clicked.connect(lambda: self.transfer(self.watermark, self))
+        self.to_watermark.setToolTip("去除水印")
+        self.to_watermark.setAccessibleName("去除水印")
+        self.to_expand.setAccessibleName("GPT 扩图")
+        self.to_watermark.hide()
+        toolbar.addWidget(self.to_watermark)
         toolbar.addWidget(self.to_expand)
         toolbar.addWidget(self.fit)
         editor.addLayout(toolbar)
-        self.filename.hide()
         self.fit.hide()
 
         self.panel = Inspector()
@@ -176,14 +177,14 @@ class Studio(QMainWindow):
         self.ratio.addItems(RATIOS.keys())
         self.ratio.setAccessibleName("裁切比例")
         row.addWidget(self.ratio, 1)
-        self.reset = QPushButton("恢复全图")
+        self.reset = Button("恢复全图")
         self.reset.clicked.connect(self.reset_crop)
         row.addWidget(self.reset)
         controls.addLayout(row)
         self.dimensions = label("原图   —　　 选区   —", "muted")
         controls.addWidget(self.dimensions)
         controls.addSpacing(9)
-        controls.addWidget(label("导出设置", "section"))
+        controls.addWidget(label("作品命名", "section"))
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("壁纸名称"))
         self.name = QLineEdit()
@@ -208,7 +209,7 @@ class Studio(QMainWindow):
         self.name.textChanged.connect(self.update_title)
         self.update_title()
         controls.addSpacing(9)
-        controls.addWidget(label("画布与文件", "section"))
+        controls.addWidget(label("导出设置", "section"))
         quality_row = QHBoxLayout()
         quality_row.addWidget(QLabel("像素上限"))
         self.quality = ChoiceBox()
@@ -230,7 +231,7 @@ class Studio(QMainWindow):
         self.encoder.setCurrentIndex(max(0, self.encoder.findData(self.settings.value("encoder", "auto"))))
         self.encoder.setToolTip("自动模式优先通过 DirectML 加速 SHARP 分块编码，其他步骤使用 CPU。")
         encoder_row.addWidget(self.encoder, 1)
-        controls.addLayout(encoder_row)
+
         format_row = QHBoxLayout()
         format_row.addWidget(QLabel("导出格式"))
         self.mode = ChoiceBox()
@@ -251,42 +252,60 @@ class Studio(QMainWindow):
             except (OSError, UnicodeError):
                 pass
         self.destination = PathEdit(folder if Path(folder).is_absolute() else str(Path(pictures) / "空间壁纸"))
-        self.expand = ExpandPage(self, RATIOS, load_preview)
+        self.expand = ExpandPage(self, RATIOS)
         self.tabs.insertTab(2, self.expand, "GPT 扩图")
-        self.tab_icons = [symbol(name) for name in ("photo", "eye", "expand", "layers", "book")]
-        self.compact = None
+        self.watermark = WatermarkPage(self)
+        self.tabs.insertTab(3, self.watermark, "去除水印")
+        self.rail = Rail(self)
+        frame.insertWidget(0, self.rail)
+        for page in (self.models, self.guide):
+            page.back.clicked.connect(lambda: self.tabs.setCurrentIndex(self.tabs.previous))
+        QShortcut("Ctrl+O", self, activated=self.choose_current)
         for index in range(self.tabs.count()):
-            self.tabs.setTabToolTip(index, f"{self.tabs.tabText(index)}  Ctrl+{index+1}")
+            nav = self.tabs.bar
+            nav.setTabToolTip(index, f"{nav.tabText(index)}  Ctrl+{index+1}")
             QShortcut(f"Ctrl+{index+1}", self, activated=lambda i=index: self.tabs.setCurrentIndex(i))
         self.destination.setAccessibleName("保存位置")
         self.destination.setToolTip(self.destination.text())
         self.destination.textChanged.connect(self.destination.setToolTip)
         dest_row.addWidget(self.destination)
-        browse = QPushButton("浏览…")
+        browse = Button("浏览…")
         browse.clicked.connect(self.pick_folder)
         dest_row.addWidget(browse)
         controls.addLayout(dest_row)
+        advanced = Disclosure("高级设置")
+        advanced.body.addLayout(encoder_row)
+        advanced.body.addWidget(label("自动模式优先使用显卡。", "muted"))
+        controls.addWidget(advanced)
         controls.addStretch()
-        self.generate = QPushButton("生成并导出")
+        self.generate = Button("生成并导出")
         self.generate.setObjectName("primary")
         self.generate.clicked.connect(self.export)
         self.panel.layout().addWidget(self.generate)
-        self.status = label("照片和模型均在本机处理", "muted")
-        self.status.setWordWrap(True)
+        self.status = Status("照片和模型均在本机处理")
+        self.status.setMinimumHeight(31)
         footer = QHBoxLayout()
         footer.addWidget(self.status, 1)
-        self.preview_result = QPushButton("预览成品")
+        self.preview_result = Button("预览成品")
         self.preview_result.setObjectName("soft")
         self.preview_result.clicked.connect(self.show_result)
         self.preview_result.hide()
         footer.addWidget(self.preview_result)
-        layout.addLayout(footer)
+        feedback = QVBoxLayout()
+        feedback.setSpacing(3)
+        feedback.addLayout(footer)
+        layout.addLayout(feedback)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
+        # 为进度条预留空间，生成结束时画布和参数面板保持原位。
+        policy = self.progress.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.progress.setSizePolicy(policy)
         self.progress.hide()
-        layout.addWidget(self.progress)
-        self.ratio.currentTextChanged.connect(lambda name: self.view.set_ratio(RATIOS[name]))
+        feedback.addWidget(self.progress)
+        self.ratio.currentTextChanged.connect(self.change_ratio)
+        self.view.committed.connect(self.record_crop)
         self.view.changed.connect(self.update_dimensions)
         self.quality.currentIndexChanged.connect(self.update_dimensions)
         self.generate.setEnabled(False)
@@ -298,15 +317,73 @@ class Studio(QMainWindow):
             self.preview.set_latest(Path(last))
             self.open_result.setEnabled(Path(last).exists())
 
+        self.set_theme(self.settings.value("appearance/theme", "light", type=str))
+        QApplication.styleHints().colorSchemeChanged.connect(self.system_theme)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # 窄窗口优先保留完整的页面名称，避免系统的滚动箭头压住最后一个标签。
-        self.brand_name.setVisible(self.width() >= 890)
-        compact = self.width() < 810
-        if compact != self.compact:
-            self.compact = compact
-            for index, icon in enumerate(self.tab_icons):
-                self.tabs.setTabIcon(index, QIcon() if compact else icon)
+        if hasattr(self, "rail"):
+            self.rail.adapt(self.width())
+            compact = self.width() < 880
+            self.to_watermark.setText("" if compact else "去除水印")
+            self.to_expand.setText("" if compact else "GPT 扩图")
+
+    def system_theme(self):
+        if self.theme == "system":
+            self.set_theme("system")
+
+    def preference(self, key, value):
+        self.settings.setValue("appearance/" + key, value)
+        setattr(self, key, value)
+        if key == "reduced_motion":
+            self.tabs.effect.clear()
+            for status in self.findChildren(Status):
+                status.sync_timer()
+            self.tabs.bar.animation.stop()
+            self.tabs.bar.position_pill(float(self.tabs.currentIndex()))
+        else:
+            self.set_theme(self.theme)
+
+    def set_theme(self, name):
+        self.theme = name
+        self.settings.setValue("appearance/theme", name)
+        dark = name == "dark" or (name == "system" and
+                                  QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark)
+        self.dark = dark
+        self.tabs.effect.clear()
+        shell = self.centralWidget()
+        shell.dark, shell.glass, shell.surface = dark, not self.opaque, None
+        role = QPalette.ColorRole
+        palette = QApplication.palette()
+        for key, token in ((role.Window, "surface"), (role.WindowText, "ink"), (role.Text, "ink"),
+                           (role.Base, "paper"), (role.Button, "paper"), (role.ButtonText, "ink"),
+                           (role.PlaceholderText, "muted"), (role.ToolTipBase, "paper"),
+                           (role.ToolTipText, "ink"), (role.AlternateBase, "surface")):
+            palette.setColor(key, QColor(TONES[token][dark]))
+        self.setPalette(palette)
+        self.setStyleSheet(style(dark, not self.opaque))
+        self.rail.options.setIcon(symbol("settings", TONES["muted"][dark]))
+        self.tabs.bar.icons = [tuple(symbol(name, TONES[token][dark]) for token in ("muted", "accent"))
+                               for name in ("photo", "eye", "expand", "eraser", "layers", "book")]
+        for button, icon in ((self.choose, "photo"), (self.open_result, "folder"),
+                             (self.watermark.choose, "photo"), (self.expand.choose, "photo"),
+                             (self.to_watermark, "eraser"), (self.to_expand, "expand")):
+            button.setIcon(symbol(icon, TONES["accent"][dark]))
+        for button, icon in ((self.undo, "undo"), (self.redo, "redo")):
+            button.setIcon(symbol(icon, TONES["ink"][dark]))
+        self.sync_backdrop()
+        shell.update()
+
+    def sync_backdrop(self):
+        page = self.tabs.currentWidget()
+        pix = self.photo_preview
+        if page is self.expand:
+            pix = self.expand.canvas.photo
+        elif page is self.watermark:
+            pix = self.watermark.cleaned or self.watermark.original
+        elif page is self.preview:
+            pix = None
+        self.centralWidget().personalize(pix)
 
     def refresh_models(self):
         models = self.models
@@ -316,53 +393,160 @@ class Studio(QMainWindow):
         self.model_status.setText(f"SHARP {label}")
         self.model_status.setIcon(symbol("dot", color))
         self.model_status.setToolTip(f"SHARP · 空间重建　{label}")
+        if hasattr(self, "rail"):
+            self.rail.indicator.setIcon(symbol("dot", color))
+            self.rail.indicator.setToolTip(self.model_status.toolTip())
         self.model_status.setAccessibleDescription(self.model_status.toolTip())
 
+    def transfer(self, page, source):
+        # 各编辑页持有当前照片的显示副本，切换页面无需再次解码原片。
+        asset = source.asset
+        if not asset:
+            return
+        if page.busy() or not page.isEnabled():
+            page.status.setText("正在处理上一次的照片，请在完成后重新导入。")
+        elif not asset.current():
+            page.status.setText("原片已移动或更改，请重新选择照片。", "danger")
+        elif not asset.matches(page.asset):
+            if page.isVisible():
+                self.tabs.reveal_photo(page.canvas)
+            page.open(asset.path, asset)
+        self.tabs.setCurrentWidget(page)
+
     def expand_original(self):
-        self.tabs.setCurrentWidget(self.expand)
-        if not self.expand.busy() and self.expand.source != self.photo:
-            self.expand.open(self.photo)
+        self.transfer(self.expand, self)
 
     def show_result(self):
         # 用户可能已在预览页打开其他作品，始终定位到这次导出的成品。
         self.preview.pending_latest = self.preview.loaded != self.result
         self.tabs.setCurrentWidget(self.preview)
 
+    def choose_current(self):
+        buttons = (self.choose, self.preview.file, self.expand.choose, self.watermark.choose)
+        index = self.tabs.currentIndex()
+        if 0 <= index < len(buttons):
+            buttons[index].click()
+
     def pick_photo(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择照片", "", "照片 (*.jpg *.jpeg *.png)")
         if path:
-            self.open_photo(path)
+            self.import_photo(self, path)
 
-    def open_photo(self, path):
+    def import_photo(self, page, path):
+        if self.reader is not None:
+            page.status.setText("另一张照片正在载入，请稍后再试。")
+            return
+        if not page.choose.isEnabled():
+            return
+        page.status.setText("正在载入照片…", "busy")
+        self.reader = PhotoReader(page, path)
+        self.reader.finished.connect(self.finish_import)
+        self.reader.start()
+        # 仅锁定本页编辑区，运行中的其他任务和导航保持可用。
+        (self.tabs.widget(0) if page is self else page).setEnabled(False)
+
+    def finish_import(self):
+        reader, self.reader = self.reader, None
+        page = reader.parent()
+        target = self.tabs.widget(0) if page is self else page
+        target.setEnabled(True)
+        reader.deleteLater()
         try:
-            preview, w, h = load_preview(path)
+            photo = reader.result()
+        except (OSError, ValueError) as exc:
+            page.status.setText(f"无法打开照片。{exc}", "danger")
+            return
+        self.tabs.reveal_photo(self.view if page is self else page.canvas)
+        if page is self:
+            self.open_photo(photo.path, photo)
+        else:
+            page.open(photo.path, photo)
+
+    def open_photo(self, path, prepared=None, repaired_from=None):
+        try:
+            asset = prepared or load_photo(path)
+            preview, (w, h) = asset.pixmap, asset.size
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             QMessageBox.warning(self, "无法打开照片", str(exc))
             return
+        # 修补结果与原片同尺寸时沿用原片的裁切和自定义作品名。
+        preserve = (repaired_from is not None and self.photo in (repaired_from, Path(path))
+                    and self.view.bounds.width() == w and self.view.bounds.height() == h)
+        if preserve:
+            crop, ratio, name = self.view.crop, self.ratio.currentIndex(), self.name.text()
+            custom_name = name != self.photo.stem
         self.preview_result.hide()
-        self.photo = Path(path).resolve()
+        self.asset = asset
+        self.photo = asset.path
+        for tool in (self.expand, self.watermark):
+            tool.update_source_button()
         self.name.setText(self.photo.stem.rstrip(" .") or "空间壁纸")
         self.name.setEnabled(True)
-        self.ratio.setCurrentIndex(0)
+        with QSignalBlocker(self.ratio):
+            self.ratio.setCurrentIndex(0)
         for i, unit in enumerate(RATIOS.values()):
             self.ratio.model().item(i).setEnabled(not unit or (unit[0] <= w and unit[1] <= h))
+        self.photo_preview = preview
         self.view.set_photo(preview, w, h)
-        self.filename.setToolTip(str(self.photo))
-        self.filename.setText(self.filename.fontMetrics().elidedText(
-            self.photo.name, Qt.TextElideMode.ElideMiddle, 198))
-        self.filename.show()
+        if preserve:
+            with QSignalBlocker(self.ratio):
+                self.ratio.setCurrentIndex(ratio)
+            self.view.unit = RATIOS[self.ratio.currentText()]
+            self.view.crop = crop
+            self.view.refresh_crop()
+            if custom_name:
+                self.name.setText(name)
+        self.sync_backdrop()
+        self.filename.set_path(self.photo)
+        if not preserve:
+            self.crop_history.clear()
+            self.crop_index = -1
+        self.undo.show()
+        self.redo.show()
+        self.record_crop()
         self.generate.setEnabled(True)
+        self.to_watermark.show()
         self.to_expand.show()
         self.fit.show()
         self.choose.setText("更换照片…")
         self.ratio.setEnabled(True)
         self.reset.setEnabled(True)
-        self.status.setText("拖动选框或四角调整裁切范围，按住 Shift 重新框选，滚轮缩放。")
+        self.status.setText("拖动边角裁切   ·   Shift 重新框选   ·   滚轮缩放")
+        return True
+
+    def change_ratio(self, name):
+        self.view.set_ratio(RATIOS[name])
+        self.record_crop()
 
     def reset_crop(self):
-        self.ratio.setCurrentIndex(0)
+        with QSignalBlocker(self.ratio):
+            self.ratio.setCurrentIndex(0)
+        self.view.unit = None
         self.view.crop = self.view.sceneRect()
         self.view.refresh_crop()
+        self.record_crop()
+
+    def record_crop(self):
+        # 只保存比例与原图坐标，拖动结束记一次，不复制图片。
+        state = self.ratio.currentIndex(), self.view.crop_pixels()
+        if self.crop_index < 0 or self.crop_history[self.crop_index] != state:
+            self.crop_history = self.crop_history[:self.crop_index+1][-99:] + [state]
+            self.crop_index = len(self.crop_history)-1
+        self.undo.setEnabled(self.view.isEnabled() and self.crop_index > 0)
+        self.redo.setEnabled(self.view.isEnabled() and self.crop_index+1 < len(self.crop_history))
+
+    def crop_step(self, delta):
+        index = self.crop_index + delta
+        if not self.view.isEnabled() or self.view.gesture or not 0 <= index < len(self.crop_history):
+            return
+        self.crop_index = index
+        ratio, rect = self.crop_history[index]
+        with QSignalBlocker(self.ratio):
+            self.ratio.setCurrentIndex(ratio)
+        self.view.unit = RATIOS[self.ratio.currentText()]
+        self.view.crop = self.view.bounded_rect(*rect)
+        self.view.refresh_crop()
+        self.record_crop()
 
     def suffix_changed(self, text):
         # 后缀独立于当前照片和名称校验，清空也要保存。
@@ -402,8 +586,14 @@ class Studio(QMainWindow):
         for widget in (self.view, self.panel, self.choose):
             widget.setEnabled(not busy)
         self.progress.setVisible(busy)
+        self.generate.setText("正在生成…" if busy else "生成并导出")
+        if self.photo:
+            self.record_crop()
 
     def export(self):
+        if not self.asset or not self.asset.current():
+            self.status.setText("原片已移动或更改，请重新选择照片。", "danger")
+            return
         try:
             title = wallpaper_title(self.photo, self.name.text(), self.suffix.text())
         except ValueError as exc:
@@ -435,7 +625,7 @@ class Studio(QMainWindow):
         self.progress.setValue(0)
         self.preview_result.hide()
         self.set_busy(True)
-        self.status.setText("0%　正在启动生成程序　正在估算完成时间")
+        self.status.setText("0%　正在启动生成程序　正在估算完成时间", "busy")
         self.process.start(str(python), args)
 
     def read_output(self):
@@ -444,12 +634,12 @@ class Studio(QMainWindow):
             line = bytes(self.process.readLine()).decode("utf-8", "replace").rstrip("\r\n")
             kind, _, value = line.partition("\t")
             if kind == "STAGE":
-                self.status.setText(value)
+                self.status.setText(value, "busy")
             elif kind == "PROGRESS":
                 percent, _, message = value.partition("\t")
                 if percent.isascii() and percent.isdecimal() and 0 <= int(percent) <= 100 and message:
                     self.progress.setValue(int(percent))
-                    self.status.setText(message)
+                    self.status.setText(message, "busy")
             elif kind == "RESULT":
                 self.result = Path(value)
             elif kind == "ENCODER":
@@ -462,7 +652,7 @@ class Studio(QMainWindow):
     def process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self.set_busy(False)
-            self.status.setText("无法启动 SHARP 推理环境，请按 README 配置运行库。")
+            self.status.setText("无法启动 SHARP 推理环境，请按 README 配置运行库。", "danger")
 
     def finished(self, code, exit_status):
         self.read_output()
@@ -470,7 +660,7 @@ class Studio(QMainWindow):
         self.set_busy(False)
         if code == 0 and exit_status == QProcess.ExitStatus.NormalExit and self.result and self.result.exists():
             note = self.encoder_status
-            self.status.setText(f"100%　已导出　{self.result}" + (f"　{note}" if note else ""))
+            self.status.setText(f"100%　已导出　{self.result}" + (f"　{note}" if note else ""), "success")
             self.guide.set_export(self.result)
             self.preview.set_latest(self.result)
             self.settings.setValue("destination", self.destination.text().strip())
@@ -480,20 +670,30 @@ class Studio(QMainWindow):
             self.settings.setValue("lastExport", str(self.result))
             self.settings.sync()
             if self.settings.status() != QSettings.Status.NoError:
-                self.status.setText(f"100%　已导出　{self.result}（用户设置保存失败）")
+                self.status.setText(f"100%　已导出　{self.result}（用户设置保存失败）", "danger")
             self.open_result.setEnabled(True)
             self.preview_result.show()
         else:
-            self.status.setText("生成失败，可调整后重试。")
+            self.status.setText("生成失败，可调整后重试。", "danger")
             QMessageBox.warning(self, "生成失败", self.errors.decode("utf-8", "replace").strip() or "生成进程异常退出。")
 
     def closeEvent(self, event):
-        if self.expand.busy():
+        if self.reader is not None:
+            loading = self.reader.parent()
+            self.tabs.setCurrentWidget(self.tabs.widget(0) if loading is self else loading)
+            loading.status.setText("正在载入照片，请在完成后关闭窗口。", "busy")
+            event.ignore()
+        elif self.watermark.busy():
+            self.tabs.setCurrentWidget(self.watermark)
+            self.watermark.status.setText("正在处理照片，请在完成后关闭窗口。", "busy")
+            event.ignore()
+        elif self.expand.busy():
             self.tabs.setCurrentWidget(self.expand)
-            self.expand.status.setText("正在导出素材，请在导出完成后关闭窗口。")
+            self.expand.status.setText("正在导出素材，请在导出完成后关闭窗口。", "busy")
             event.ignore()
         elif self.process.state() != QProcess.ProcessState.NotRunning:
-            self.status.setText("正在生成，请在导出完成后关闭窗口。")
+            self.tabs.setCurrentIndex(0)
+            self.status.setText("正在生成，请在导出完成后关闭窗口。", "busy")
             event.ignore()
         else:
             # 直接退出时也写入最后一次编辑，不依赖导出成功。

@@ -167,7 +167,7 @@ def reference(photo, canvas, origin, scaled, angle, zoom=100):
 
 
 def export_materials(path, folder, data):
-    with Image.open(data.get("clean_path") or path) as src:
+    with Image.open(path) as src:
         profile = src.info.get("icc_profile") if src.mode in ("RGB", "RGBA") else None
         upright = ImageOps.exif_transpose(src)
         alpha = "A" in upright.getbands() or "transparency" in upright.info
@@ -175,15 +175,9 @@ def export_materials(path, folder, data):
     del upright
     if tuple(data["source_size"]) != photo.size:
         raise ValueError("原片尺寸已改变，请重新载入。")
-    if data["watermark"] and not data.get("clean_path"):
-        from expand_repair import local_model, repair
-        side, box, solid = data["watermark"]
-        report("STAGE", "正在清理原片水印…")
-        data["repair_method"] = repair(photo, side, tuple(box), solid, local_model())
-        report("REPAIR", data["repair_method"])
     action = data.get("action", "export")
-    if action in ("preview", "original"):
-        target = folder / ("preview.png" if action == "preview" else ORIGINAL)
+    if action == "original":
+        target = folder / ORIGINAL
         photo.save(target, icc_profile=profile, compress_level=2)
         return target
     report("STAGE", "正在制作构图参考图…")
@@ -193,7 +187,6 @@ def export_materials(path, folder, data):
         target = folder / REFERENCE
         guide.save(target, icc_profile=profile, compress_level=2)
         return target
-    data.pop("clean_path", None)
     data.pop("action", None)
     data["reference_size"] = guide.size
     folder.mkdir(exist_ok=True, parents=True)

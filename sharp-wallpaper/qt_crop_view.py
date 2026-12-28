@@ -4,11 +4,12 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsView
 
-from qt_design import CANVAS, paint_welcome, surround
+from qt_design import CANVAS, local_photo, paint_welcome, surround
 
 
 class CropView(QGraphicsView):
     changed = Signal()
+    committed = Signal()
     choose_photo = Signal()
     dropped_photo = Signal(str)
 
@@ -166,6 +167,7 @@ class CropView(QGraphicsView):
             if pos != self.pressed_at:
                 self.update_drag(pos)
             self.gesture = None
+            self.committed.emit()
             self.viewport().update()
         else:
             super().mouseReleaseEvent(event)
@@ -215,20 +217,12 @@ class CropView(QGraphicsView):
             return
         super().keyPressEvent(event)
 
-    @staticmethod
-    def local_photo(event):
-        urls = event.mimeData().urls()
-        if len(urls) == 1 and urls[0].isLocalFile():
-            path = urls[0].toLocalFile()
-            if path.lower().endswith((".jpg", ".jpeg", ".png")):
-                return path
-        return None
-
     def dragEnterEvent(self, event):
-        if self.local_photo(event):
+        if local_photo(event):
             self.drag_active = True
             self.viewport().update()
-            event.acceptProposedAction()
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
 
     def dragLeaveEvent(self, event):
         self.drag_active = False
@@ -236,13 +230,15 @@ class CropView(QGraphicsView):
         event.accept()
 
     def dragMoveEvent(self, event):
-        if self.local_photo(event):
-            event.acceptProposedAction()
+        if local_photo(event):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
 
     def dropEvent(self, event):
         self.drag_active = False
         self.viewport().update()
-        path = self.local_photo(event)
+        path = local_photo(event)
         if path:
             self.dropped_photo.emit(path)
-            event.acceptProposedAction()
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()

@@ -185,3 +185,51 @@ def repair(photo, side, box, solid=False, model=None):
     if not mask.getbbox():
         raise ValueError("选区中没有识别到文字，请调整选区或使用整框修补。")
     return apply_mask(photo, bounds, mask, model)
+
+
+def render_photo(source, preview, side, box, solid):
+    from PIL import ImageOps
+
+    with Image.open(source) as src:
+        profile = src.info.get("icc_profile") if src.mode in ("RGB", "RGBA") else None
+        upright = ImageOps.exif_transpose(src)
+        alpha = "A" in upright.getbands() or "transparency" in upright.info
+        photo = upright.convert("RGBA" if alpha else "RGB")
+    del upright
+    method = repair(photo, side, box, solid, local_model())
+    photo.save(preview, "PNG", icc_profile=profile, compress_level=2)
+    return method
+
+
+def run_job(data):
+    import shutil
+    import tempfile
+    from pathlib import Path
+    from export_wallpaper import publish, wallpaper_title
+
+    source, preview = Path(data["source"]), Path(data["preview"])
+    method = data.get("method")
+    if not method or not preview.is_file():
+        method = render_photo(source, preview, data["side"], data["box"], data["solid"])
+    result = {"method": method}
+    if data.get("folder"):
+        destination = Path(data["folder"])
+        title = wallpaper_title(source, suffix=data["suffix"])
+        destination.mkdir(parents=True, exist_ok=True)
+        # 在目标磁盘写完再改名，避免中断生成半张图或覆盖已有同名照片。
+        with tempfile.TemporaryDirectory(dir=destination, prefix=".repair-") as tmp:
+            staged = Path(tmp) / "photo.png"
+            shutil.copyfile(preview, staged)
+            result["output"] = str(publish(staged, destination, title, ".png"))
+    return result
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+
+    try:
+        print(json.dumps(run_job(json.load(sys.stdin)), ensure_ascii=False))
+    except Exception as exc:
+        print(str(exc) or type(exc).__name__, file=sys.stderr)
+        sys.exit(1)

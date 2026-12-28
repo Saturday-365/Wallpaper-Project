@@ -3,7 +3,7 @@
 AppId={{91714A87-2C87-495C-BB50-5FFDC8FC1481}
 AppName=空间壁纸工作台
 AppVersion={#AppVersion}
-SetupIconFile={#Payload}\workbench.ico
+SetupIconFile={#Payload}\workbench-blue.ico
 VersionInfoVersion={#AppVersion}.0
 AppPublisher=Wallpaper-Project
 AppPublisherURL=https://github.com/Saturday-365/Wallpaper-Project

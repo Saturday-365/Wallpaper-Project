@@ -4,10 +4,11 @@ from os.path import commonpath
 
 from PySide6.QtCore import QThread, Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+    QProgressBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
+from qt_design import Button, Dialog
 from model_storage import CORE, OPTIONAL, RETIRED, UNKNOWN, clean, scan
 
 
@@ -35,7 +36,7 @@ class Worker(QThread):
             self.error = str(exc) or type(exc).__name__
 
 
-class StorageDialog(QDialog):
+class StorageDialog(Dialog):
     def __init__(self, parent, data, runtime):
         super().__init__(parent)
         self.data, self.runtime = data, runtime
@@ -57,11 +58,6 @@ class StorageDialog(QDialog):
         self.tree.setHeaderLabels(["组件 / 文件", "状态", "大小", "判定依据 / 路径"])
         self.tree.setUniformRowHeights(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.tree.setStyleSheet("QTreeWidget {background:white; border:1px solid #dae1ec;}"
-                                "QTreeWidget::item {padding:5px;}"
-                                "QTreeWidget::item:selected {background:#e3efff; color:#123966;}"
-                                "QTreeWidget::indicator:unchecked {background:white; border:1px solid #7088a8;"
-                                "border-radius:3px;} QHeaderView::section {padding:5px;}")
         self.tree.header().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         for i, width in enumerate((236, 94, 106)):
             self.tree.setColumnWidth(i, width)
@@ -80,14 +76,14 @@ class StorageDialog(QDialog):
         self.status = QLabel()
         self.status.setWordWrap(True)
         actions.addWidget(self.status, 1)
-        self.refresh = QPushButton("重新扫描")
+        self.refresh = Button("重新扫描")
         self.refresh.clicked.connect(self.reload)
         actions.addWidget(self.refresh)
-        self.remove = QPushButton("清理选中项…")
-        self.remove.setObjectName("primary")
+        self.remove = Button("清理选中项…")
+        self.remove.setObjectName("danger")
         self.remove.clicked.connect(self.confirm)
         actions.addWidget(self.remove)
-        close = QPushButton("关闭")
+        close = Button("关闭")
         close.clicked.connect(self.reject)
         self.close_button = close
         actions.addWidget(close)
@@ -212,6 +208,9 @@ class StorageDialog(QDialog):
                                "删除不会经过回收站，可展开详情核对全部路径。")
         box.setDetailedText("\n".join(f"{item.path}　{space(item.size)}" for g in selected for item in g.files))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+        box.button(QMessageBox.StandardButton.Yes).setText("永久删除")
+        box.button(QMessageBox.StandardButton.Yes).setObjectName("danger")
+        box.button(QMessageBox.StandardButton.Cancel).setText("取消")
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         if box.exec() == QMessageBox.StandardButton.Yes:
             self.start_task(True)

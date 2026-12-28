@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.2.4"
+VERSION = "2.3.0"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -55,7 +55,7 @@ def add_qt(payload):
     # Qt 在运行时通过 ICO 插件选择与屏幕缩放比例匹配的图标。
     (dest / "plugins/imageformats").mkdir()
     shutil.copy2(qt / "plugins/imageformats/qico.dll", dest / "plugins/imageformats")
-    shutil.copy2(APP / "workbench.ico", payload)
+    shutil.copy2(APP / "workbench-blue.ico", payload)
     copy_tree(source / "shiboken6", site / "shiboken6", {Path("include"), Path("lib")})
     for info in distributions(path=[str(source)]):
         if info.metadata["Name"].lower().replace("-", "_") in {"pyside6_essentials", "shiboken6"}:
@@ -72,9 +72,9 @@ def add_qt(payload):
         file = name + ".txt"
         url = f"https://raw.githubusercontent.com/spdx/license-list-data/v3.26.0/text/{file}"
         shutil.copyfile(checked_asset(file, url, digest), licenses / file)
-    for name in ("qt_prototype.py", "qt_design.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
+    for name in ("qt_prototype.py", "qt_design.py", "qt_shell.py", "qt_photo.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "sharp_device.py",
-                 "expand_repair.py", "qt_clipboard.py", "qt_model_storage.py", "model_storage.py",
+                 "expand_repair.py", "qt_watermark.py", "qt_clipboard.py", "qt_model_storage.py", "model_storage.py",
                  "legacy_sdxl_v1.json"):
         shutil.copyfile(APP / name, payload / name)
 
@@ -118,15 +118,16 @@ def build(version, portable_only=False):
                               f'[assembly: AssemblyFileVersion("{version}.0")]\n', encoding="ascii")
         csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         subprocess.run([csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/codepage:65001",
-                        "/reference:System.Windows.Forms.dll", f"/win32icon:{payload / 'workbench.ico'}",
+                        "/reference:System.Windows.Forms.dll", f"/win32icon:{payload / 'workbench-blue.ico'}",
                         f"/out:{payload / LAUNCHER}",
                         PACKAGE / "Launcher.cs", attributes], check=True)
         (payload / "使用说明.txt").write_text(
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
-            "SHARP 用于空间重建。可在制作页点“扩展原图”，在预览页拖入项目文件夹或 ZIP。\n"
+            "SHARP 用于空间重建。可在制作页点“GPT 扩图”，在预览页拖入项目文件夹或 ZIP。\n"
+            "在“去除水印”页可预览并保存原尺寸 PNG，默认存入原图目录，后缀为“无水印”。支持保存并扩图或制作壁纸。\n"
             "在 GPT 扩图页导出素材，先向 ChatGPT 上传构图参考图，双图模式再上传高清原图，最后粘贴提示词。\n"
-            "分层视差默认上限 30 帧/秒，支持 15、24、30、60。可在“模型管理 → 模型与存储管理”扫描并清理停用的历史组件。\n"
+            "分层视差默认上限 30 帧/秒，支持 15、24、30、60。可在“模型管理 → 历史模型与组件”扫描并清理停用的历史组件。\n"
             "“固定后缀”自动保存，无需导出，下次打开仍会保留。清空可关闭。新导出的壁纸可在 Wallpaper Engine 的“显示模式”中切换视差动画和静态原图。\n"
             "用户模型和设置保存在 %LOCALAPPDATA%\\SharpWallpaper。升级和卸载时保留。\n"
             "Qt、PySide6、Shiboken 使用动态链接；许可文本位于 runtime/licenses，组件版本见包内元数据。\n"

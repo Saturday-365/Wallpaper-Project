@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qt_prototype as studio
 import qt_workspace_pages as pages
 from outpaint import ORIGINAL, REFERENCE
+from qt_photo import stamp
 
 
 class StudioTest(unittest.TestCase):
@@ -32,6 +33,240 @@ class StudioTest(unittest.TestCase):
         self.window.resize(900, 580)
         self.window.show()
         self.app.processEvents()
+
+    def test_navigation_interruptions_and_reduced_motion(self):
+        window = self.window
+        tabs = window.tabs
+        window.expand.notes.setPlainText("延伸云层")
+        for index in (2, 0, 3, 2, 5, 4):
+            tabs.setCurrentIndex(index)
+            self.app.processEvents()
+            self.assertEqual(tabs.bar.currentIndex(), index)
+        self.assertEqual(window.models.back.text(), "返回GPT 扩图")
+        window.models.back.click()
+        self.assertIs(tabs.currentWidget(), window.expand)
+        self.assertEqual(window.expand.notes.toPlainText(), "延伸云层")
+        window.preference("reduced_motion", True)
+        tabs.setCurrentIndex(3)
+        self.assertEqual(tabs.bar.pill, 3.)
+        self.assertIsNone(tabs.effect.frame)
+        self.assertTrue(tabs.effect.isHidden())
+        window.expand.precision.toggle.click()
+        self.assertFalse(window.expand.precision.content.isHidden())
+
+    def test_theme_and_backdrop_keep_photo_intact(self):
+        window = self.window
+        path = self.temp / "颜色.png"
+        Image.new("RGB", (400, 800), "orange").save(path)
+        window.open_photo(path)
+        pixmap = window.photo_preview
+        shell = window.centralWidget()
+        self.assertTrue(shell.tint)
+        window.set_theme("dark")
+        self.assertFalse(window.models.scroll.widget().autoFillBackground())
+        self.assertFalse(window.guide.scroll.widget().autoFillBackground())
+        self.assertEqual(shell.texture().cacheKey(), shell.texture().cacheKey())
+        window.preference("opaque", True)
+        self.assertIsNone(shell.tint)
+        self.assertEqual(pixmap.cacheKey(), window.view.scene().items()[0].pixmap().cacheKey())
+        self.assertEqual(window.settings.value("appearance/theme"), "dark")
+        self.assertTrue(window.settings.value("appearance/opaque", type=bool))
+
+    def test_background_import_keeps_page_and_rejects_bad_input(self):
+        w = self.window
+        path = self.temp / "测试.png"
+        Image.new("RGB", (700, 400), "teal").save(path)
+        for page, index in ((w, 0), (w.expand, 2), (w.watermark, 3)):
+            w.tabs.setCurrentIndex(index)
+            w.import_photo(page, path)
+            self.assertFalse(page.choose.isEnabled())
+            w.tabs.setCurrentIndex(5)
+            self.assertTrue(w.reader.wait(10000))
+            self.app.processEvents()
+            self.assertIsNone(w.reader)
+            self.assertTrue(page.choose.isEnabled())
+            self.assertEqual(w.tabs.currentIndex(), 5)
+            self.assertEqual(w.photo if page is w else page.source, path)
+        self.assertEqual(set(w.watermark.corners), {"left", "right"})
+        w.import_photo(w, self.temp / "缺失.png")
+        self.assertTrue(w.reader.wait(10000))
+        self.app.processEvents()
+        self.assertEqual(w.photo, path)
+        self.assertIn("无法打开照片", w.status.text())
+
+    def test_repair_preserves_composition_for_same_source(self):
+        w = self.window
+        original, fixed = self.temp / "原片.png", self.temp / "修补.png"
+        for path in (original, fixed):
+            Image.new("RGB", (400, 800), "orange").save(path)
+        w.open_photo(original)
+        w.name.setText("海边")
+        w.ratio.setCurrentText("1:1")
+        w.to_expand.click()
+        self.assertIsNotNone(w.tabs.effect.shared)
+        w.expand.zoom.setValue(70)
+        w.expand.turn(12)
+        w.expand.move_photo(20, 40)
+        target = w.expand.canvas.target
+        w.expand.open(fixed, repaired_from=original)
+        self.assertEqual(w.expand.canvas.target, target)
+        self.assertEqual(w.expand.angle.value(), 12)
+        w.open_photo(fixed, repaired_from=original)
+        self.assertEqual(w.view.crop_pixels(), (0, 200, 400, 400))
+        self.assertEqual(w.name.text(), "海边")
+        self.assertEqual(w.photo, fixed)
+
+    def test_photo_drop_uses_copy_and_filters_urls(self):
+        for canvas in (self.window.view, self.window.expand.canvas, self.window.watermark.canvas):
+            event = Mock()
+            data = QMimeData()
+            event.mimeData.return_value = data
+            data.setUrls([QUrl("https://example.org/file.png")])
+            canvas.dragEnterEvent(event)
+            self.assertFalse(canvas.drag_active)
+            data.setUrls([QUrl.fromLocalFile(str(self.temp / "照片.JPG"))])
+            canvas.dragEnterEvent(event)
+            self.assertTrue(canvas.drag_active)
+            with patch.object(self.window, "import_photo") as load:
+                canvas.dropEvent(event)
+                load.assert_called_once()
+            event.setDropAction.assert_called_with(Qt.DropAction.CopyAction)
+            self.assertFalse(canvas.drag_active)
+
+    def test_cross_page_reuse_survives_importing_another_file(self):
+        w = self.window
+        first, second = self.temp / "海.png", self.temp / "山.png"
+        Image.new("RGB", (1024, 768), "teal").save(first)
+        Image.new("RGB", (410, 730), "gray").save(second)
+        w.open_photo(first)
+        w.expand.open(second)
+        # 最近一次打开的文件不同，传图仍应复用当前编辑页的版本。
+        with patch("qt_photo.decode", side_effect=AssertionError("切页不应解码")):
+            w.to_watermark.click()
+            self.assertIs(w.watermark.asset, w.asset)
+            w.tabs.setCurrentWidget(w.expand)
+            w.expand.to_watermark.click()
+            self.assertIs(w.watermark.asset, w.expand.asset)
+            w.watermark.use_current.click()
+            self.assertIs(w.watermark.asset, w.asset)
+            w.tabs.setCurrentWidget(w.expand)
+            w.expand.use_current.click()
+            self.assertIs(w.expand.asset, w.asset)
+        Image.new("RGB", (900, 601), "orange").save(first)
+        w.tabs.setCurrentIndex(0)
+        w.to_expand.click()
+        self.assertEqual(w.expand.status.state, "danger")
+        self.assertFalse(w.asset.current())
+        w.open_photo(first)
+        self.assertTrue(w.expand.use_current.isEnabled())
+        w.expand.use_current.click()
+        self.assertEqual(w.expand.canvas.size_px, (900, 601))
+
+    def test_never_apply_replaced_source_after_worker_finishes(self):
+        w = self.window
+        photo = self.temp / "替换.png"
+        Image.new("RGB", (640, 800)).save(photo)
+        w.import_photo(w, photo)
+        self.assertTrue(w.reader.wait(10000))
+        Image.new("RGB", (801, 800)).save(photo)
+        self.app.processEvents()
+        self.assertIsNone(w.photo)
+        self.assertEqual(w.status.state, "danger")
+        self.assertTrue(w.choose.isEnabled())
+
+    def test_preview_worker_failure_and_no_focus_stealing(self):
+        w, page = self.window, self.window.watermark
+        source = self.temp / "原图.png"
+        Image.new("RGB", (800, 600)).save(source)
+        page.open(source)
+        page.action = "expand"
+        page.pending_method = "测试"
+        page.set_busy(True)
+        page.output = self.temp / "成品.png"
+        page.reader = studio.PhotoReader(page, page.output)
+        page.reader.finished.connect(page.finish_preview)
+        page.reader.start()
+        self.assertTrue(page.reader.wait(10000))
+        self.app.processEvents()
+        self.assertFalse(page.busy())
+        self.assertTrue(page.choose.isEnabled())
+        self.assertEqual(page.status.state, "danger")
+        self.assertIsNone(page.cleaned)
+        Image.new("RGB", (800, 600), "orange").save(page.output)
+        page.saved_stamp = stamp(page.output)
+        w.tabs.setCurrentWidget(w.guide)
+        page.reader = studio.PhotoReader(page, page.output)
+        page.reader.finished.connect(page.finish_preview)
+        page.reader.start()
+        self.assertTrue(page.reader.wait(10000))
+        self.app.processEvents()
+        self.assertIs(w.tabs.currentWidget(), w.guide)
+        self.assertIsNone(w.expand.source)
+        self.assertIsNotNone(page.cleaned)
+
+    def test_hidden_and_reduced_status_stops_timer(self):
+        w = self.window
+        w.status.setText("正在处理…", "busy")
+        self.assertTrue(w.status.timer.isActive())
+        w.tabs.setCurrentWidget(w.guide)
+        self.assertFalse(w.status.timer.isActive())
+        w.guide.back.click()
+        self.assertTrue(w.status.timer.isActive())
+        w.preference("reduced_motion", True)
+        self.assertFalse(w.status.timer.isActive())
+        w.status.setText("完成", "success")
+        w.preference("reduced_motion", False)
+        self.assertFalse(w.status.timer.isActive())
+        self.assertGreater(w.status.contentsMargins().left(), 0)
+        w.status.setText("就绪")
+        self.assertEqual(w.status.contentsMargins().left(), 0)
+
+    def test_crop_undo_redo_branch_and_repair(self):
+        w = self.window
+        source, repaired = self.temp / "初始.png", self.temp / "修补.png"
+        for path in (source, repaired):
+            Image.new("RGB", (800, 600)).save(path)
+        w.open_photo(source)
+        self.assertFalse(w.undo.isEnabled())
+        w.ratio.setCurrentText("1:1")
+        w.view.crop = w.view.bounded_rect(0, 30, 400, 400)
+        w.view.committed.emit()
+        w.reset.click()
+        self.assertEqual(w.view.crop_pixels(), (0, 0, 800, 600))
+        w.undo.click()
+        self.assertEqual(w.ratio.currentText(), "1:1")
+        self.assertEqual(w.view.crop_pixels(), (0, 30, 400, 400))
+        w.open_photo(repaired, repaired_from=source)
+        w.undo.click()
+        self.assertEqual(w.view.crop_pixels(), (100, 0, 600, 600))
+        w.redo.click()
+        self.assertEqual(w.view.crop_pixels(), (0, 30, 400, 400))
+        w.ratio.setCurrentText("16:9")
+        self.assertFalse(w.redo.isEnabled())
+        w.open_photo(source)
+        self.assertFalse(w.undo.isEnabled())
+        self.assertFalse(w.redo.isEnabled())
+
+    def test_busy_state_preserves_layout_and_text_is_plain(self):
+        w = self.window
+        path = self.temp / ("山谷与海边" * 15 + ".png")
+        Image.new("RGB", (720, 480)).save(path)
+        w.open_photo(path)
+        for width in (780, 900, 1160, 780):
+            w.resize(width, 580)
+            self.app.processEvents()
+            self.assertEqual(w.width(), width)
+            self.assertEqual(w.filename.toolTip(), str(path))
+            self.assertTrue(w.filename.text().endswith(".png"))
+            before = w.view.geometry()
+            w.set_busy(True)
+            self.app.processEvents()
+            self.assertEqual(w.view.geometry(), before)
+            self.assertFalse(w.undo.isEnabled())
+            w.set_busy(False)
+            self.app.processEvents()
+            self.assertEqual(w.view.geometry(), before)
+        self.assertEqual(w.status.textFormat(), Qt.TextFormat.PlainText)
 
     def test_small_window_and_crop(self):
         window = self.window
@@ -75,6 +310,83 @@ class StudioTest(unittest.TestCase):
         self.assertIn("图二", page.prompt())
         self.assertEqual(window.view.crop_pixels()[2:], (800, 800))
 
+    def test_watermark_export_and_handoff(self):
+        window = self.window
+        source = self.temp / "样片.png"
+        photo = Image.new("RGBA", (1600, 1600), (40, 80, 120, 205))
+        for x in range(1255, 1535, 11):
+            photo.paste("white", (x, 1534, x + 5, 1560))
+        photo.save(source)
+        original = source.read_bytes()
+        window.open_photo(source)
+        window.to_watermark.click()
+        page = window.watermark
+        self.assertIs(window.tabs.currentWidget(), page)
+        self.assertEqual(page.mark.currentData(), "right")
+        self.assertEqual(Path(page.dest.text()), source.parent)
+        self.assertEqual(page.suffix.text(), "无水印")
+        page.zoom.click()
+        self.assertEqual(page.canvas.photo.size(), QSize(480, 208))
+        page.preview.click()
+        self.assertTrue(page.process.waitForFinished(90000))
+        self.assertTrue(page.busy())
+        self.assertFalse(page.save.isEnabled())
+        self.assertTrue(page.reader.wait(10000))
+        self.app.processEvents()
+        self.assertFalse(page.busy())
+        self.assertTrue(page.method, page.status.text())
+        self.assertIsNone(page.output)
+        self.assertTrue(page.compare.isEnabled())
+        page.compare.pressed.emit()
+        page.compare.released.emit()
+        conflict = source.with_name("样片-无水印.png")
+        conflict.write_bytes(b"keep")
+        page.expand.click()
+        self.assertTrue(page.process.waitForFinished(30000))
+        result = source.with_name("样片-无水印 (2).png")
+        self.assertEqual(page.output, result, page.status.text())
+        self.assertEqual(conflict.read_bytes(), b"keep")
+        self.assertEqual(window.expand.source, result)
+        self.assertIs(window.tabs.currentWidget(), window.expand)
+        self.assertEqual(result.read_bytes(), (Path(page.temp.path()) / "preview.png").read_bytes())
+        with Image.open(result) as saved:
+            self.assertEqual(saved.size, photo.size)
+            self.assertEqual(saved.getchannel("A").tobytes(), photo.getchannel("A").tobytes())
+        window.tabs.setCurrentWidget(page)
+        page.wallpaper.click()
+        self.assertEqual(window.tabs.currentIndex(), 0)
+        self.assertEqual(window.photo, result)
+        self.assertFalse(source.with_name("样片-无水印 (3).png").exists())
+        page.dest.setText(str(self.temp / "输出"))
+        page.suffix.setText("修复")
+        page.save.click()
+        self.assertTrue(page.process.waitForFinished(30000))
+        self.assertEqual(page.output, self.temp / "输出/样片-修复.png")
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_manual_mask_required_and_source_change(self):
+        source = self.temp / "原片.jpg"
+        Image.new("RGB", (720, 480)).save(source)
+        window = self.window
+        window.expand.open(source)
+        window.expand.to_watermark.click()
+        page = window.watermark
+        self.assertEqual(page.source, source)
+        self.assertFalse(page.save.isEnabled())
+        page.mark.setCurrentIndex(page.mark.findData("left"))
+        self.assertTrue(page.adjust.isEnabled())
+        self.assertFalse(page.preview.isEnabled())
+        page.masks["left"] = ((30, 110, 200, 160), True)
+        page.reset_result()
+        page.suffix.setText("../越界")
+        page.save.click()
+        self.assertFalse(page.busy())
+        self.assertFalse(page.output)
+        page.suffix.setText("无水印")
+        source.write_bytes(b"changed")
+        page.save.click()
+        self.assertIn("原片已更改", page.status.text())
+
     def test_model_status_opens_management(self):
         window = self.window
         window.models.idle()
@@ -106,7 +418,7 @@ class StudioTest(unittest.TestCase):
         for width in (900, 780, 1160):
             window.resize(width, 580)
             self.app.processEvents()
-            self.assertTrue(bar.rect().contains(bar.tabRect(4)))
+            self.assertTrue(bar.rect().contains(bar.tabRect(bar.count() - 1)))
         path = self.temp / "竖图.png"
         Image.new("RGB", (400, 800)).save(path)
         window.open_photo(path)
