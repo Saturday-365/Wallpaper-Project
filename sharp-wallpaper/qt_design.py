@@ -92,6 +92,13 @@ QListView#choices, QTreeWidget {background:%(paper)s; color:%(ink)s; border:1px 
     outline:none; padding:4px; selection-background-color:%(blue)s; selection-color:white;}
 QHeaderView::section {background:%(surface)s; color:%(muted)s; border:none; padding:7px;}
 QTreeWidget::item, QListView#choices::item {padding:6px 8px; border-radius:6px;}
+QTreeWidget#batch {background:transparent; border:none; padding:0;}
+QTreeWidget#batch::item {padding:3px 5px;}
+QTreeWidget#batch::item:hover:!selected {background:%(inset)s;}
+QTreeWidget#batch QHeaderView::section {background:%(surface)s; padding:5px; font-size:13px;}
+QTreeWidget#batch QLineEdit {background:%(paper)s; padding:2px 4px; border-radius:6px;}
+QLabel#batchPreview {background:%(inset)s; color:%(muted)s; border-radius:12px;}
+QLabel#batchError {color:%(danger)s; font-size:13px;}
 QListView#choices::item:hover:!selected, QTreeWidget::item:selected {background:%(tint)s; color:%(ink)s;}
 QTreeWidget::indicator:unchecked {border:1px solid %(muted)s; border-radius:3px;}
 QListView#choices::item:selected {background:%(blue)s; color:white;}
@@ -713,6 +720,10 @@ def symbol(name, color="#376088"):
             p.drawRoundedRect(QRectF(2, 3, 16, 14), 3, 3)
             p.drawEllipse(QPointF(13, 7), 1.25, 1.25)
             line((2, 13), (7, 8), (13, 14), (16, 11), (18, 13))
+        elif name == "batch":
+            for x in (2, 11):
+                for y in (2, 11):
+                    p.drawRoundedRect(QRectF(x, y, 6.5, 6.5), 1.6, 1.6)
         elif name == "eye":
             path = QPainterPath(QPointF(1, 10))
             path.cubicTo(5, 2, 15, 2, 19, 10)

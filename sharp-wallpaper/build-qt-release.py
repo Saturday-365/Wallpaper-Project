@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from portable_runtime import APP, DIST, ROOT, cached, copy_tree, prepare_runtime, zip_payload
 
 PACKAGE = APP / "qt-package"
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 LAUNCHER = "空间壁纸工作台.exe"
 
 
@@ -75,7 +75,7 @@ def add_qt(payload):
     for name in ("qt_prototype.py", "qt_design.py", "qt_shell.py", "qt_photo.py", "qt_crop_view.py", "qt_workspace_pages.py", "qt_model_worker.py",
                  "qt_wallpaper_preview.py", "preview_scene.py", "qt_expand.py", "outpaint.py", "sharp_device.py",
                  "expand_repair.py", "qt_watermark.py", "qt_clipboard.py", "qt_model_storage.py", "model_storage.py",
-                 "legacy_sdxl_v1.json"):
+                 "qt_batch.py", "qt_batch_files.py", "batch_queue.py", "batch_worker.py", "legacy_sdxl_v1.json"):
         shutil.copyfile(APP / name, payload / name)
 
 
@@ -124,6 +124,8 @@ def build(version, portable_only=False):
         (payload / "使用说明.txt").write_text(
             f"空间壁纸工作台 {version}（Windows x64 按需下载版）\n"
             "启动空间壁纸工作台.exe，在“模型管理”中下载或复用模型，再拖入照片并设置壁纸名称。\n"
+            "按 Ctrl+2 打开批量制作，可拖入照片或文件夹。默认去除文件名末尾的微博编码，固定后缀可修改。\n"
+            "批量任务按顺序运行，可暂停、继续和重试。重启后点击“开始制作”继续等待项，已完成的作品不会重复生成。\n"
             "SHARP 用于空间重建。可在制作页点“GPT 扩图”，在预览页拖入项目文件夹或 ZIP。\n"
             "在“去除水印”页可预览并保存原尺寸 PNG，默认存入原图目录，后缀为“无水印”。支持保存并扩图或制作壁纸。\n"
             "在 GPT 扩图页导出素材，先向 ChatGPT 上传构图参考图，双图模式再上传高清原图，最后粘贴提示词。\n"

@@ -66,16 +66,23 @@ def repair_mask(patch, box, solid=False):
     return ImageChops.multiply(ink.filter(ImageFilter.MaxFilter(11)), region)
 
 
-def locate(photo):
-    """仅有一个明确候选时才自动修补。"""
+def candidates_for(photo):
     if min(photo.size) < 128:
-        return None, "图片太小"
+        return []
     found = []
     for side in ("left", "right"):
         patch = photo.crop(corner(photo, side)).resize((480, 208), Image.Resampling.LANCZOS)
         box = detect(patch)
         if box:
             found.append((side, box))
+    return found
+
+
+def locate(photo):
+    """仅有一个明确候选时才自动修补。"""
+    if min(photo.size) < 128:
+        return None, "图片太小"
+    found = candidates_for(photo)
     if len(found) == 1:
         return found[0], ""
     return None, "两侧均有候选" if found else "未检出水印"

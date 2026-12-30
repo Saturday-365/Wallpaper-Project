@@ -178,7 +178,7 @@ def wallpaper_title(photo, name=None, suffix=""):
     return title
 
 
-def export(photo, destination, mode, crop=None, quality="1080p", name=None, device="cpu"):
+def export(photo, destination, mode, crop=None, quality="1080p", name=None, device="cpu", *, checkpoint=None):
     if not photo.is_file() or photo.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         raise ValueError("请选择一张 JPG 或 PNG 照片。")
     title = wallpaper_title(photo, name)
@@ -197,6 +197,8 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None, devi
         progress = ExportProgress()
         progress.update(0, "正在读取照片和推理环境")
         reconstruct(photo, ply, project / "preview.jpg", crop, progress, device)
+        if checkpoint:
+            checkpoint("export")
         progress.update(94, "正在生成网页壁纸")
         built = subprocess.run([node, str(APP_DIR / "build.mjs"), str(ply), str(project), quality],
                                capture_output=True, encoding="utf-8", errors="replace",
@@ -239,7 +241,15 @@ def export(photo, destination, mode, crop=None, quality="1080p", name=None, devi
                     if total:
                         progress.update(96 + 3 * written // total)
         progress.update(99, "正在写入导出位置")
-        target = publish(artifact, destination, title, suffix)
+        if checkpoint:
+            # 批量任务已按最终目录名生成清单。并发占用时不能只改外层文件名。
+            target = destination / (title + suffix)
+            checkpoint("publish", target=str(target), identity=artifact.stat().st_ino)
+            if os.path.lexists(target):
+                raise FileExistsError(f"导出位置刚被占用，请重试：{target}")
+            artifact.rename(target)
+        else:
+            target = publish(artifact, destination, title, suffix)
     progress.update(100, "已导出")
     return target
 

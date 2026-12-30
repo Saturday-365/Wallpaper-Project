@@ -195,7 +195,8 @@ class Workspace(QStackedWidget):
                 self.previous = old
             self.widget(index).back.setText("返回" + self.bar.tabText(self.previous))
         # 正在播放视差时不移动 GL 视口，避免改变渲染目标。
-        animate = self.isVisible() and motion(self) and not (index == 1 and self.studio.preview.loaded)
+        animate = self.isVisible() and motion(self) and not (
+            self.widget(index) is self.studio.preview and self.studio.preview.loaded)
         source = self.photo_rect(old) if animate else None
         super().setCurrentIndex(index)
         self.bar.setCurrentIndex(index)
@@ -221,12 +222,12 @@ class Workspace(QStackedWidget):
             pix = view.scene().items()[0].pixmap()
             rect = QRectF(view.mapFromScene(view.bounds).boundingRect())
             return s.asset, pix, rect.translated(QPointF(view.viewport().mapTo(self, view.rect().topLeft())))
-        if index == 2 and s.expand.source and s.expand.canvas.target and not s.expand.canvas.angle:
+        if self.widget(index) is s.expand and s.expand.source and s.expand.canvas.target and not s.expand.canvas.angle:
             canvas = s.expand.canvas
             rect = canvas.photo_rect()
             if rect and QRectF(canvas.rect()).contains(rect):
                 return s.expand.asset, canvas.photo, rect.translated(QPointF(canvas.mapTo(self, canvas.rect().topLeft())))
-        if index == 3 and s.watermark.source and not s.watermark.zoom.isChecked():
+        if self.widget(index) is s.watermark and s.watermark.source and not s.watermark.zoom.isChecked():
             canvas = s.watermark.canvas
             pix = canvas.photo
             size = pix.size().scaled(canvas.size(), Qt.AspectRatioMode.KeepAspectRatio)
@@ -262,7 +263,7 @@ class Rail(GlassFrame):
         layout.addLayout(brand)
         layout.addSpacing(14)
         self.nav = studio.tabs.bar
-        self.nav.setFixedHeight(46*6)
+        self.nav.setFixedHeight(46*self.nav.count())
         layout.addWidget(self.nav)
         layout.addStretch()
         sep = QFrame()

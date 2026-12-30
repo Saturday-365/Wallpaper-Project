@@ -4,11 +4,11 @@
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
-| 在 Windows x64 上制作壁纸 | 下载 v2.3.0 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.3.0/SharpWallpaper-Qt-2.3.0-Windows-x64-Setup.exe)，在“模型管理”下载 SHARP（约 2.81 GB）即可制作壁纸。 |
+| 在 Windows x64 上制作壁纸 | 下载 v2.4.0 [安装包](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.4.0/SharpWallpaper-Qt-2.4.0-Windows-x64-Setup.exe)，在“模型管理”下载 SHARP（约 2.81 GB）即可制作壁纸。 |
 | 按账号和日期下载微博图片，按月打包 | 在 Chrome 或 Edge 安装[微博图片归档助手](tampermonkey/README.md)，从目标账号主页开始扫描。 |
 | 批量识别并修补图片水印、按日期整理，或导入微博数据 | 下载并运行 [Windows 桌面归档器](https://github.com/Saturday-365/Wallpaper-Project/releases/download/v2.2.4/WeiboPhotoArchiver.exe)，在“本地图片整理”中选择图片或月度 ZIP；“微博数据归档”可导入 JSON 或详情 HTML。 |
 
-模型就绪后，拖入照片，填写壁纸名称并导出项目文件夹或 ZIP。可选填固定后缀，重启后仍会保留。在“壁纸预览”和 Wallpaper Engine 的“显示模式”中都可以切换静态原图与视差动画。要在 Wallpaper Engine 中使用，从制作页右上角点击“项目目录”，将解压好的作品文件夹复制进去。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v2.3.0 更新说明](docs/releases/v2.3.0.md)
+模型就绪后，拖入照片，填写壁纸名称并导出项目文件夹或 ZIP。可选填固定后缀，重启后仍会保留。在“壁纸预览”和 Wallpaper Engine 的“显示模式”中都可以切换静态原图与视差动画。要在 Wallpaper Engine 中使用，从制作页右上角点击“项目目录”，将解压好的作品文件夹复制进去。播放端只需 Wallpaper Engine 和导出的作品。[工作台使用手册](sharp-wallpaper/README.md) · [v2.4.0 更新说明](docs/releases/v2.4.0.md)
 
 v2.1.4 使用 SHARP 原生高斯点渲染分层视差，减少鼠标经过画面中心时人物轮廓上的纹理亮线，默认帧率上限为 30 FPS。旧作品可从原片重新导出以更新播放器。在“模型管理 → 历史模型与组件”可扫描历史 SDXL 文件。当前水印修补仍可使用 LaMa，清理时会保留它。
 

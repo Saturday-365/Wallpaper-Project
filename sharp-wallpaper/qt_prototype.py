@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from export_wallpaper import APP_DIR, RUNTIME, USER_DATA, wallpaper_title
 from qt_crop_view import CropView
+from qt_batch import BatchPage
 from qt_expand import ExpandPage
 from qt_shell import Rail, Workspace
 from qt_watermark import WatermarkPage
@@ -256,6 +257,8 @@ class Studio(QMainWindow):
         self.tabs.insertTab(2, self.expand, "GPT 扩图")
         self.watermark = WatermarkPage(self)
         self.tabs.insertTab(3, self.watermark, "去除水印")
+        self.batch = BatchPage(self, USER_DATA)
+        self.tabs.insertTab(1, self.batch, "批量制作")
         self.rail = Rail(self)
         frame.insertWidget(0, self.rail)
         for page in (self.models, self.guide):
@@ -364,7 +367,8 @@ class Studio(QMainWindow):
         self.setStyleSheet(style(dark, not self.opaque))
         self.rail.options.setIcon(symbol("settings", TONES["muted"][dark]))
         self.tabs.bar.icons = [tuple(symbol(name, TONES[token][dark]) for token in ("muted", "accent"))
-                               for name in ("photo", "eye", "expand", "eraser", "layers", "book")]
+                               for name in ("photo", "batch", "eye", "expand", "eraser", "layers", "book")]
+        self.batch.theme(dark)
         for button, icon in ((self.choose, "photo"), (self.open_result, "folder"),
                              (self.watermark.choose, "photo"), (self.expand.choose, "photo"),
                              (self.to_watermark, "eraser"), (self.to_expand, "expand")):
@@ -381,7 +385,7 @@ class Studio(QMainWindow):
             pix = self.expand.canvas.photo
         elif page is self.watermark:
             pix = self.watermark.cleaned or self.watermark.original
-        elif page is self.preview:
+        elif page in (self.preview, self.batch):
             pix = None
         self.centralWidget().personalize(pix)
 
@@ -418,11 +422,12 @@ class Studio(QMainWindow):
 
     def show_result(self):
         # 用户可能已在预览页打开其他作品，始终定位到这次导出的成品。
+        self.preview.set_latest(self.result)
         self.preview.pending_latest = self.preview.loaded != self.result
         self.tabs.setCurrentWidget(self.preview)
 
     def choose_current(self):
-        buttons = (self.choose, self.preview.file, self.expand.choose, self.watermark.choose)
+        buttons = (self.choose, self.batch.choose, self.preview.file, self.expand.choose, self.watermark.choose)
         index = self.tabs.currentIndex()
         if 0 <= index < len(buttons):
             buttons[index].click()
@@ -591,6 +596,9 @@ class Studio(QMainWindow):
             self.record_crop()
 
     def export(self):
+        if self.batch.queue.running:
+            self.status.setText("批量制作正在使用模型，请等待完成或停止队列。", "danger")
+            return
         if not self.asset or not self.asset.current():
             self.status.setText("原片已移动或更改，请重新选择照片。", "danger")
             return
@@ -678,7 +686,11 @@ class Studio(QMainWindow):
             QMessageBox.warning(self, "生成失败", self.errors.decode("utf-8", "replace").strip() or "生成进程异常退出。")
 
     def closeEvent(self, event):
-        if self.reader is not None:
+        if self.batch.queue.running:
+            self.tabs.setCurrentWidget(self.batch)
+            self.batch.notify("批量任务尚未结束。请先停止队列，再关闭窗口。")
+            event.ignore()
+        elif self.reader is not None:
             loading = self.reader.parent()
             self.tabs.setCurrentWidget(self.tabs.widget(0) if loading is self else loading)
             loading.status.setText("正在载入照片，请在完成后关闭窗口。", "busy")
@@ -701,6 +713,7 @@ class Studio(QMainWindow):
             if self.settings.status() != QSettings.Status.NoError:
                 QMessageBox.warning(self, "设置保存失败", "无法保存工作台设置，请检查设置文件的写入权限。\n" +
                                     self.settings.fileName())
+            self.batch.shutdown()
             self.models.shutdown()
             self.preview.shutdown()
             super().closeEvent(event)

@@ -38,7 +38,7 @@ class StudioTest(unittest.TestCase):
         window = self.window
         tabs = window.tabs
         window.expand.notes.setPlainText("延伸云层")
-        for index in (2, 0, 3, 2, 5, 4):
+        for index in (3, 0, 4, 3, 6, 5):
             tabs.setCurrentIndex(index)
             self.app.processEvents()
             self.assertEqual(tabs.bar.currentIndex(), index)
@@ -76,7 +76,7 @@ class StudioTest(unittest.TestCase):
         w = self.window
         path = self.temp / "测试.png"
         Image.new("RGB", (700, 400), "teal").save(path)
-        for page, index in ((w, 0), (w.expand, 2), (w.watermark, 3)):
+        for page, index in ((w, 0), (w.expand, 3), (w.watermark, 4)):
             w.tabs.setCurrentIndex(index)
             w.import_photo(page, path)
             self.assertFalse(page.choose.isEnabled())

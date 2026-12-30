@@ -321,6 +321,9 @@ class WatermarkPage(QWidget):
         self.canvas.update()
 
     def run(self, action):
+        if self.studio.batch.queue.running:
+            self.status.setText("批量制作正在使用模型，请等待完成或停止队列。", "danger")
+            return
         side = self.mark.currentData()
         if self.busy() or side not in self.masks:
             return
